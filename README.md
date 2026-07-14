@@ -408,6 +408,31 @@ singularity run \
     --env G4ENSDFSTATEDATA="/home/guillermo/data/G4ENSDFSTATE2.3" \
     ~/ubuntu-sandbox/ \
     ./RISQTutorial ../G4Macros/throwProton_batch.mac
+    
+### Container still not with env -> sourcing file first!
+
+* Compiling
+singularity exec ~/ubuntu-sandbox/ \
+    bash -c "source /etc/profile.d/geant4_g4cmp.sh && \
+             cd ~/Programming/G4CMP/examples/RISQTutorial/build && \
+             rm -rf CMakeCache.txt CMakeFiles/ cmake_install.cmake Makefile && \
+             cmake .. \
+                 -DGeant4_DIR=/opt/geant4-11.2.2/lib/cmake/Geant4 \
+                 -DG4CMP_DIR=/opt/G4CMP-new/cmake && \
+             make -j$(nproc) && \
+             echo '=== Links ===' && \
+             ldd ./RISQTutorial | grep -E 'G4global|G4cmp'"
+* Running
+singularity exec ~/ubuntu-sandbox/ \
+    bash -c "source /etc/profile.d/geant4_g4cmp.sh && \
+             cd ~/Programming/G4CMP/examples/RISQTutorial/build && \
+             ./RISQTutorial ../G4Macros/throwProton_batch.mac"
+
+### Sharing container
+singularity build --fakeroot ~/RISQTutorial.sif ~/ubuntu-sandbox/ && \
+cp ~/RISQTutorial.sif /mnt/e/RISQTutorial.sif && \
+rm ~/RISQTutorial.sif && \
+echo "Done — SIF on E:, local copy removed"
 
 ### Animation
 
