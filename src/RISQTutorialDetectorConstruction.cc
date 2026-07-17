@@ -113,6 +113,21 @@ void RISQTutorialDetectorConstruction::DefineMaterials()
 
 void RISQTutorialDetectorConstruction::SetupGeometry()
 {
+  // ══════════════════════════════════════════════════════════════════════════
+  // FLAG — SiO2 lattice on/off
+  //
+  //   true  : SiO2 gets the lattice selected in "LAYER 2" below (G4CMP
+  //           phonon transport active in the oxide; charge production in
+  //           the oxide requires valley parameters in the lattice config!).
+  //   false : SiO2 is a plain Geant4 material. No lattice is loaded or
+  //           registered for it; G4CMP creates no phonons or charge
+  //           carriers there (standard EM energy deposit only). The
+  //           Si→SiO2 border then uses the diffuse-reflecting
+  //           fSiVacuumInterface, since transmission into a lattice-less
+  //           volume is undefined.
+  // ══════════════════════════════════════════════════════════════════════════
+  const G4bool sio2HasLattice = false;
+
   // ── Geometry parameters ───────────────────────────────────────────────────
   // Both layers share the same XY footprint.
   const G4double halfXY    = 5.000*mm;      // 10 x 10 mm lateral size
@@ -135,6 +150,8 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
          << sio2Thick/nm << " nm)" << G4endl;
   G4cout << "### Proton should start above z = "
          << (zSiO2 + halfSiO2)/mm << " mm" << G4endl;
+  G4cout << "### SiO2 lattice enabled: " << (sio2HasLattice ? "YES" : "NO")
+         << G4endl;
 
   // ── Surface properties ────────────────────────────────────────────────────
   if (!fConstructed) {
@@ -186,6 +203,8 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
   // ══════════════════════════════════════════════════════════════════════════
   // LAYER 2 — SiO2 overlayer (top layer, proton enters here first)
   // Uncomment exactly ONE block. latticeMaterialSiO2 must match the volume.
+  // Only used when sio2HasLattice == true (material is always used for the
+  // volume itself).
   // ══════════════════════════════════════════════════════════════════════════
 
   // ── 2a. Amorphous SiO2 (default — thermal oxide approximation) ────────────
@@ -285,19 +304,25 @@ G4cout << "### DetectorConstruction: SiO2Region created" << G4endl;
   G4cout << "### Si layer lattice:   " << latticeNameSi
          << "  material: " << latticeMaterialSi->GetName() << G4endl;
 
-  // ── Load and register SiO2 lattice ────────────────────────────────────────
-  G4LatticeLogical* log_lat_SiO2 = LM->LoadLattice(latticeMaterialSiO2,
-                                                      latticeNameSiO2);
-  if (!log_lat_SiO2) {
-    G4Exception("RISQTutorialDetectorConstruction::SetupGeometry",
-                "LatticeLoadSiO2", FatalException,
-                ("Could not load SiO2 lattice: " + latticeNameSiO2).c_str());
+  // ── Load and register SiO2 lattice (only if enabled) ──────────────────────
+  if (sio2HasLattice) {
+    G4LatticeLogical* log_lat_SiO2 = LM->LoadLattice(latticeMaterialSiO2,
+                                                        latticeNameSiO2);
+    if (!log_lat_SiO2) {
+      G4Exception("RISQTutorialDetectorConstruction::SetupGeometry",
+                  "LatticeLoadSiO2", FatalException,
+                  ("Could not load SiO2 lattice: " + latticeNameSiO2).c_str());
+    }
+    G4LatticePhysical* phys_lat_SiO2 = new G4LatticePhysical(log_lat_SiO2);
+    phys_lat_SiO2->SetMillerOrientation(1, 0, 0);
+    LM->RegisterLattice(phys_SiO2, phys_lat_SiO2);
+    G4cout << "### SiO2 layer lattice: " << latticeNameSiO2
+           << "  material: " << latticeMaterialSiO2->GetName() << G4endl;
+  } else {
+    G4cout << "### SiO2 layer lattice: NONE (plain G4 material "
+           << latticeMaterialSiO2->GetName()
+           << ", no G4CMP transport in oxide)" << G4endl;
   }
-  G4LatticePhysical* phys_lat_SiO2 = new G4LatticePhysical(log_lat_SiO2);
-  phys_lat_SiO2->SetMillerOrientation(1, 0, 0);
-  LM->RegisterLattice(phys_SiO2, phys_lat_SiO2);
-  G4cout << "### SiO2 layer lattice: " << latticeNameSiO2
-         << "  material: " << latticeMaterialSiO2->GetName() << G4endl;
 
   // ── Boundary surfaces ─────────────────────────────────────────────────────
   // Si bottom face / world: diffuse reflection
@@ -323,6 +348,7 @@ G4cout << "### DetectorConstruction: SiO2Region created" << G4endl;
   new G4CMPLogicalBorderSurface("border_SiO2_to_Si",
                                   phys_SiO2, phys_Si, siSio2Interface);
     */                              
+  if (sio2HasLattice) {
 // ── Bound Lithographic Interface (Acoustic Mismatch Model) ─────────────────
   // A real bonded surface reflects, transmits, and scatters based on frequency.
 // ── Bound Lithographic Interface (Standard G4CMP API) ─────────────────────
@@ -339,6 +365,14 @@ G4cout << "### DetectorConstruction: SiO2Region created" << G4endl;
                                 phys_Si, phys_SiO2, siSio2Interface);
   new G4CMPLogicalBorderSurface("border_SiO2_to_Si",
                                 phys_SiO2, phys_Si, siSio2Interface);
+  } else {
+    // No lattice in the oxide: phonons cannot be transmitted into it.
+    // Treat the Si→SiO2 face like the other outer faces (diffuse
+    // reflection). No SiO2→Si surface is needed since no G4CMP
+    // particles exist inside the oxide.
+    new G4CMPLogicalBorderSurface("border_Si_to_SiO2",
+                                  phys_Si, phys_SiO2, fSiVacuumInterface);
+  }
                                   
 
   // ── Sensitive detector on Si bottom face ──────────────────────────────────
