@@ -89,10 +89,10 @@ RISQTutorialPhysicsList::~RISQTutorialPhysicsList() {}
 void RISQTutorialPhysicsList::SetCuts()
 {
   // Global: 10 nm — half the minimum step (sio2Thick/4 = 70 nm)
-  SetCutValue(10.*nm, "gamma");
-  SetCutValue(10.*nm, "e-");
-  SetCutValue(10.*nm, "e+");
-  SetCutValue(10.*nm, "proton");
+  SetCutValue(100000*nm, "gamma");
+  SetCutValue(100000*nm, "e-");
+  SetCutValue(100000*nm, "e+");
+  SetCutValue(100000*nm, "proton");
 
   // SiO2 region: 1 nm — resolves Auger electron ranges (~3–5 nm in SiO2)
   // Penelope tracks electrons down to 10 eV which have ranges of ~1–5 nm
@@ -102,10 +102,10 @@ void RISQTutorialPhysicsList::SetCuts()
       G4RegionStore::GetInstance()->GetRegion("SiO2Region", false);
   if (sio2Region) {
     G4ProductionCuts* cuts = new G4ProductionCuts();
-    cuts->SetProductionCut(1.*nm, "gamma");
-    cuts->SetProductionCut(1.*nm, "e-");
-    cuts->SetProductionCut(1.*nm, "e+");
-    cuts->SetProductionCut(1.*nm, "proton");
+    cuts->SetProductionCut(100000*nm, "gamma");
+    cuts->SetProductionCut(100000*nm, "e-");
+    cuts->SetProductionCut(100000*nm, "e+");
+    cuts->SetProductionCut(100000*nm, "proton");
     sio2Region->SetProductionCuts(cuts);
     G4cout << "### PhysicsList: 1 nm production cuts → SiO2Region" << G4endl;
   } else {
@@ -140,7 +140,7 @@ void RISQTutorialPhysicsList::ConstructProcess()
 
   // Penelope lower bound: 10 eV in Si/SiO2
   // Below this threshold energy is deposited locally (continuous slowing down)
-  emParams->SetMinEnergy(10.*eV);
+  emParams->SetMinEnergy(100000*eV);
 
   // ICRU-90 (2014) stopping powers — more accurate than ICRU-49 for Si
   emParams->SetUseICRU90Data(true);

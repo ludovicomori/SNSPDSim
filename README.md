@@ -368,8 +368,9 @@ Front:
 Change the location of the lattice data:
 
 singularity run \
+	bash -c "source /etc/profile.d/geant4_g4cmp.sh && \
     --env G4LATTICEDATA="/home/guillermo/Programming/G4CMP/examples/RISQTutorial/CrystalMaps" \
-    ~/ubuntu-sandbox/ ./RISQTutorial ../G4Macros/throwProton_batch.mac
+    ~/ubuntu-sandbox/ ./RISQTutorial ../G4Macros/throwProton_batch.mac"
     
 singularity run \
     --env G4LATTICEDATA="/opt/G4CMP/G4CMP-install/share/G4CMP/CrystalMaps" \
@@ -426,7 +427,14 @@ singularity exec ~/ubuntu-sandbox/ \
 singularity exec ~/ubuntu-sandbox/ \
     bash -c "source /etc/profile.d/geant4_g4cmp.sh && \
              cd ~/Programming/G4CMP/examples/RISQTutorial/build && \
+             --env G4LATTICEDATA="/home/guillermo/Programming/G4CMP/examples/RISQTutorial/CrystalMaps"
              ./RISQTutorial ../G4Macros/throwProton_batch.mac"
+             
+    bash -c "source /etc/profile.d/geant4_g4cmp.sh && \
+             cd ~/Programming/G4CMP/examples/RISQTutorial/build && \
+             --env G4LATTICEDATA="/opt/G4CMP/G4CMP-install/share/G4CMP/CrystalMaps"
+             ./RISQTutorial ../G4Macros/throwProton_batch.mac"
+
 
 ### Sharing container
 singularity build --fakeroot ~/RISQTutorial.sif ~/ubuntu-sandbox/ && \

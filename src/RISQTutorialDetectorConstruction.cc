@@ -190,17 +190,17 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
 
   // ── 2a. Amorphous SiO2 (default — thermal oxide approximation) ────────────
   //    Cubic KV table approximation. Physically correct sound speeds.
-  const G4String latticeNameSiO2     = "SiO2_amorph";
-  G4Material*    latticeMaterialSiO2 = G4NistManager::Instance()
-                                         ->FindOrBuildMaterial("G4_SILICON_DIOXIDE");
+  //const G4String latticeNameSiO2     = "SiO2_amorph";
+  //G4Material*    latticeMaterialSiO2 = G4NistManager::Instance()
+  //                                       ->FindOrBuildMaterial("G4_SILICON_DIOXIDE");
 
   // ── 2b. Alpha-quartz SiO2 ─────────────────────────────────────────────────
   //    Cubic KV table approximation. Correct for crystalline quartz substrates.
-  /*
+  
   const G4String latticeNameSiO2     = "SiO2_alpha";
   G4Material*    latticeMaterialSiO2 = G4NistManager::Instance()
                                          ->FindOrBuildMaterial("G4_SILICON_DIOXIDE");
-  */
+  
 
   // ── 2c. No SiO2 layer — set thickness to 0 in geometry params above ───────
   //    (Comment out both volume and lattice blocks for SiO2 if not needed)
@@ -235,10 +235,10 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
   log_Si->SetUserLimits(timeCutSi);
   */
   // Max step = sio2Thick/20 = 14 nm — at least 20 steps through the thinnest layer
-const G4double maxStep = sio2Thick * 1000.;
+const G4double maxStep = sio2Thick * 1000000.;
 G4UserLimits* stepLimitSi = new G4UserLimits();
 stepLimitSi->SetMaxAllowedStep(maxStep);
-stepLimitSi->SetUserMaxTime(1000.0 * CLHEP::nanosecond);
+stepLimitSi->SetUserMaxTime(1000000.0 * CLHEP::nanosecond);
 log_Si->SetUserLimits(stepLimitSi);
 
   // ── SiO2 overlayer ────────────────────────────────────────────────────────
