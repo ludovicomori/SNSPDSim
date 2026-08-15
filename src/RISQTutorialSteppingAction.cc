@@ -16,10 +16,20 @@
 #include "globals.hh"
 
 // ── Kill threshold ────────────────────────────────────────────────────────────
-// At ~5 mm/ns ballistic phonon speed in Si:
-//   100 ns ≈ ~500 mm total path  (~1000 bounces across the 0.525 mm slab)
-//    10 ns ≈ ~50  mm total path  (~100 bounces)
-static constexpr G4double kMaxGlobalTime = 50.0 * CLHEP::ns;
+// Backstop time cut, applied to EVERY track in UserSteppingAction. It runs in
+// addition to the G4UserLimits/UserSpecialCut window set per layer in
+// RISQTutorialDetectorConstruction; whichever is tighter wins, so keep the two
+// in sync — this one silently masked the other while it sat at 50 ns.
+//
+// Sizing it (the previous note here was wrong by 1000x: it read the transverse
+// sound speed as ~5 mm/ns, but 5400 m/s = 5.4 um/ns = 0.0054 mm/ns):
+//   one 525 um substrate crossing ~ 525/5.4    ~  97 ns
+//   50 ns   -> ~270 um, LESS THAN ONE crossing: phonons were killed before
+//              they could reach the far face even once, which truncated 98% of
+//              recorded steps and hid substrate->wire transport entirely
+//   1000 ns -> ~5.4 mm, ~10 crossings: ballistic arrival plus several boundary
+//              reflections, which is the regime we actually want to study
+static constexpr G4double kMaxGlobalTime = 1000.0 * CLHEP::ns;
 
 //....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
 
