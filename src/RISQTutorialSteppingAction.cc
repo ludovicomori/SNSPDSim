@@ -12,6 +12,8 @@
 #include "G4Track.hh"
 #include "G4StepPoint.hh"
 #include "G4RunManager.hh"
+#include "G4LogicalVolume.hh"
+#include "G4VPhysicalVolume.hh"
 #include "G4Run.hh"
 #include "globals.hh"
 
@@ -88,6 +90,18 @@ void RISQTutorialSteppingAction::UserSteppingAction(const G4Step* step)
                     ->GetCurrentEvent()->GetEventID();
   G4int trackID = step->GetTrack()->GetTrackID();
 
+  // ── Volume the step started in ────────────────────────────────────────────
+  // Matched on the logical-volume name set in RISQTutorialDetectorConstruction.
+  // Needed to separate DIRECT deposition in the 3 nm wire from deposition in
+  // the oxide immediately below it, which a Z cut alone cannot do.
+  G4int volID = 0;
+  if (pre->GetPhysicalVolume()) {
+    const G4String& vname = pre->GetPhysicalVolume()->GetLogicalVolume()->GetName();
+    if      (vname == "SiLog")      volID = 1;
+    else if (vname == "SiO2Log")    volID = 2;
+    else if (vname == "WSiWireLog") volID = 3;
+  }
+
   G4double preX  = pre->GetPosition().x()  / CLHEP::mm;
   G4double preY  = pre->GetPosition().y()  / CLHEP::mm;
   G4double preZ  = pre->GetPosition().z()  / CLHEP::mm;
@@ -132,7 +146,7 @@ void RISQTutorialSteppingAction::UserSteppingAction(const G4Step* step)
     else if (proc.find("scPairBreaking")       != G4String::npos) procID = 8;
   }
 
-  // ── Fill ntuple row (columns 0–18 match RunAction schema) ─────────────────
+  // ── Fill ntuple row (columns 0–19 match RunAction schema) ─────────────────
   auto am = G4RootAnalysisManager::Instance();
   const G4int id = 0;
   G4int col = 0;
@@ -155,6 +169,7 @@ void RISQTutorialSteppingAction::UserSteppingAction(const G4Step* step)
   am->FillNtupleDColumn(id, col++, stepLen);
   am->FillNtupleDColumn(id, col++, edep);
   am->FillNtupleIColumn(id, col++, procID);
+  am->FillNtupleIColumn(id, col++, volID);
   am->AddNtupleRow(id);
 
   // ── Time cut — kill track after threshold ──────────────────────────────────

@@ -82,6 +82,12 @@ void RISQTutorialRunAction::BeginOfRunAction(const G4Run*)
   // Process identifier
   am->CreateNtupleIColumn("procID");      // 18
 
+  // Volume the step started in. Without this, in-wire deposition can only be
+  // guessed from a Z cut, which cannot separate the 3 nm wire from the oxide
+  // directly beneath it — and that separation IS the direct-vs-indirect split.
+  // 0 = other/world, 1 = Si substrate, 2 = SiO2 layer, 3 = WSi microwire.
+  am->CreateNtupleIColumn("volID");       // 19
+
   am->FinishNtuple();
 
   G4cout << "### RunAction: phonon_steps.root opened" << G4endl;

@@ -38,7 +38,19 @@ Two gaps in `nanow`, neither needed for the scripts that currently work: no `ffm
 | `preT_ns`, `postT_ns` | global time, ns |
 | `stepLen_mm` | step length, mm |
 | `edep_eV` | energy deposited in the step, eV |
-| `procID` | 1 = phononScattering, 2 = phononDownconversion, 3 = phononReflection, 4 = Transportation, 5 = UserMaxTime |
+| `procID` | 1 = phononScattering, 2 = phononDownconversion, 3 = G4CMPPhononBoundary, 4 = Transportation, 5 = UserSpecialCut, 6 = TrackLimiter, 7 = PolycrystalElastic, 8 = scPairBreaking, 0 = EM processes of the charged shower |
+| `volID` | volume the step started in: 0 = world/other, 1 = Si substrate, 2 = SiO2 layer, 3 = WSi microwire |
+
+Two caveats on `procID`. IDs 3 and 5 come out empty in practice: at a geometric
+boundary it is Transportation that defines the step, so phonon reflections are
+counted in `procID 4` and cannot be separated by process name — use `volID` or a
+Z cut. And `procID 0` is not an error; it is the EM processes (`eIoni`, `msc`, …)
+that this phonon-oriented map never enumerated.
+
+**Always use `volID`, never a Z cut, to select the wire.** The wire is 3 nm thick
+and sits directly on the oxide, so a Z window wide enough to catch it also catches
+oxide steps: on one test run a Z cut reported 4271 eV of "in-wire" deposition
+where the true figure by volume was 363 eV.
 
 Quick look at any output file:
 
