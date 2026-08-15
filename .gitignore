@@ -1,0 +1,15 @@
+# Build tree (CMake artifacts + the compiled binary/library)
+build/
+
+# Simulation results: bookkept per-run under outputs/ by scripts/run_sim.sh.
+# Results are data, not source — keep them out of git.
+outputs/
+
+# Stray plot/output files dropped in the working directory by ad-hoc runs.
+# Prefer scripts/run_sim.sh, which files these under outputs/<run>/plots/.
+*.root
+*.png
+*.gif
+*.mp4
+RISQTutorial_hits.txt
+phonon_steps.txt
