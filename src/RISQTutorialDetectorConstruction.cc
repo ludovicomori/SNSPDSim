@@ -61,14 +61,22 @@
 #include "G4VisAttributes.hh"
 #include "G4Region.hh"       // add to top of file
 #include "G4RegionStore.hh"  // add to top of file
+#include "G4MultiUnion.hh"   // WSi meander: union of strips + turns
+#include "G4Tubs.hh"         // WSi meander: half-annulus turns
+#include "G4Transform3D.hh"
+#include "G4RotationMatrix.hh"
+#include <cstdlib>
+#include <string>
 
 //....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
 
 RISQTutorialDetectorConstruction::RISQTutorialDetectorConstruction()
   : fLiquidHelium(0), fGermanium(0), fAluminum(0), fTungsten(0),
     fSilicon(0), fNiobium(0),
+    fWSi(0),
     fWorldPhys(0),
     fSiVacuumInterface(0),
+    fSiO2WSiInterface(0),
     fSuperconductorSensitivity(0),
     fConstructed(false)
 {;}
@@ -107,6 +115,15 @@ void RISQTutorialDetectorConstruction::DefineMaterials()
   fAluminum     = nist->FindOrBuildMaterial("G4_Al");
   fTungsten     = nist->FindOrBuildMaterial("G4_W");
   fNiobium      = nist->FindOrBuildMaterial("G4_Nb");
+
+  // ── WSi: the SMSPD microwire material (ported from SNSPDHighEnergy) ────────
+  // Stoichiometric W:Si = 1:2 at 9.3 g/cm3. Real sputtered films are closer to
+  // W_0.8 Si_0.2 and amorphous, so treat this as the donor's working
+  // approximation rather than a measured composition.
+  const G4double density_WSi = 9.3*g/cm3;
+  fWSi = new G4Material("WSi", density_WSi, 2);
+  fWSi->AddElement(nist->FindOrBuildElement("W"),  1);
+  fWSi->AddElement(nist->FindOrBuildElement("Si"), 2);
 }
 
 //....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
@@ -199,6 +216,22 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
         anhCutoff, reflCutoff,
         anhCoeffs, diffCoeffs, specCoeffs,
         GHz, GHz, GHz);
+
+    // Oxide -> WSi microwire: the absorbing interface. Phonons arriving here
+    // are the INDIRECT signal, so this surface carries the phonon sensor and
+    // absorbs rather than reflects (absProb 1.0). The donor defines a matching
+    // "SiO2WSiInterface"; its numeric scattering constants are reused verbatim
+    // from the slab/vacuum set above because no measured WSi values are
+    // available yet — refine once we have them.
+    fSiO2WSiInterface = new G4CMPSurfaceProperty("SiO2WSiInterface",
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        1.0, 0.0);
+    fSiO2WSiInterface->AddScatteringProperties(
+        anhCutoff, reflCutoff,
+        anhCoeffs, diffCoeffs, specCoeffs,
+        GHz, GHz, GHz);
+    AttachPhononSensor(fSiO2WSiInterface);
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -309,6 +342,104 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
          << maxStepSiO2/nm << " nm; maxTrackTime = "
          << maxTrackTime/CLHEP::nanosecond << " ns" << G4endl;
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // LAYER 3 — WSi microwire meander (ported from SNSPDHighEnergy)
+  //
+  // A serpentine of straight strips running along X, stacked along Y and joined
+  // at alternating ends by half-annulus turns, sitting on the SiO2 top face.
+  // This is the volume where DIRECT ionisation is deposited, and the target
+  // that substrate phonons must reach for the INDIRECT channel.
+  //
+  // Deviations from the donor, deliberate and worth knowing:
+  //  * The donor folds its oxide thicknesses into one Si block and places the
+  //    wire inside it. Here the Si and SiO2 layers are real, separate volumes,
+  //    so the wire is placed in the world directly on the oxide. That gives a
+  //    genuine SiO2 -> WSi boundary for phonon transport instead of a virtual one.
+  //  * The donor spans a 1x1 mm die; this substrate is 10x10 mm, so the meander
+  //    is a small device centred on a larger substrate — closer to the real
+  //    test-beam sample, and it leaves substrate area for phonons to travel in.
+  // ══════════════════════════════════════════════════════════════════════════
+  const G4double wireLenX     = 0.900*mm;      // strip length along X
+  const G4double stripWidthY  = 1500.*nm;      // strip width along Y
+  const G4double stripThickZ  =    3.*nm;      // film thickness (Z)
+  const G4double stripGapY    = 2250.*nm;      // gap between adjacent strips
+  const G4double stripPitchY  = stripWidthY + stripGapY;   // 3750 nm
+
+  // Number of strips. The donor uses 240 (spanning 0.9 mm). Each strip adds a
+  // box plus a turn to a G4MultiUnion, and voxelisation cost grows with the
+  // node count, so allow a cheap override for quick tests without a rebuild:
+  //   RISQ_NUM_STRIPS=8 ./RISQTutorial ../G4Macros/foo.mac
+  G4int numStrips = 240;
+  if (const char* envStrips = std::getenv("RISQ_NUM_STRIPS")) {
+    const G4int v = std::atoi(envStrips);
+    if (v > 0) numStrips = v;
+    else G4cout << "### WARNING: ignoring RISQ_NUM_STRIPS='" << envStrips
+                << "' (not a positive integer)" << G4endl;
+  }
+
+  // Meander centred on the substrate; strip i sits at this Y.
+  const G4double meanderSpanY = numStrips * stripPitchY;
+  const G4double wireZ = halfSi + sio2Thick + stripThickZ/2.;   // on the oxide
+
+  G4MultiUnion* solid_wire = new G4MultiUnion("solid_WSiWire");
+  for (G4int i = 0; i < numStrips; ++i) {
+    const G4double yStrip = -meanderSpanY/2. + (i + 0.5)*stripPitchY;
+
+    G4Box* strip = new G4Box("wireStrip_" + std::to_string(i),
+                             wireLenX/2., stripWidthY/2., stripThickZ/2.);
+    solid_wire->AddNode(*strip,
+        G4Transform3D(G4RotationMatrix(), G4ThreeVector(0., yStrip, 0.)));
+
+    // Half-annulus turn joining strip i to strip i+1, alternating end.
+    if (i + 1 < numStrips) {
+      G4Tubs* turn = new G4Tubs("wireTurn_" + std::to_string(i),
+                                stripGapY/2.,                      // inner R
+                                stripGapY/2. + stripWidthY,        // outer R
+                                stripThickZ/2., 0., 180.*deg);
+      // Even strips turn at +X, odd at -X, so the path snakes back and forth.
+      const G4double zRot    = (i % 2 == 0) ?  90.*deg : 270.*deg;
+      const G4double turnX   = (i % 2 == 0) ?  wireLenX/2. : -wireLenX/2.;
+      const G4double turnY   = yStrip + stripPitchY/2.;
+      solid_wire->AddNode(*turn,
+          G4Transform3D(G4RotationMatrix(0., 0., zRot),
+                        G4ThreeVector(turnX, turnY, 0.)));
+    }
+  }
+  solid_wire->Voxelize();
+
+  G4LogicalVolume* log_wire =
+      new G4LogicalVolume(solid_wire, fWSi, "WSiWireLog");
+
+  // The wire is only 3 nm thick, so it needs a far finer step than the layers
+  // to resolve direct ionisation through it: same "20 steps across the
+  // thickness" rule used above, which here means sub-angstrom steps.
+  G4UserLimits* limitsWire = new G4UserLimits();
+  limitsWire->SetMaxAllowedStep(stripThickZ/20.);
+  limitsWire->SetUserMaxTime(maxTrackTime);
+  log_wire->SetUserLimits(limitsWire);
+
+  log_wire->SetVisAttributes(
+      new G4VisAttributes(G4Colour(0.0, 1.0, 1.0, 0.5)));   // cyan
+
+  G4VPhysicalVolume* phys_wire = new G4PVPlacement(
+      0, G4ThreeVector(0., 0., wireZ),
+      log_wire, "WSiWire", log_world, false, 0, true);
+
+  // Region for the wire, so EM options can be scoped to it — in particular the
+  // PAI model, which NanoW applies as AddPAIModel("all","WireRegion","pai").
+  G4Region* wireRegion = new G4Region("WireRegion");
+  wireRegion->AddRootLogicalVolume(log_wire);
+
+  G4cout << "### Wire: " << numStrips << " strips, "
+         << wireLenX/mm << " x " << stripWidthY/nm << " nm x "
+         << stripThickZ/nm << " nm, pitch " << stripPitchY/nm
+         << " nm, spanning " << meanderSpanY/mm << " mm in Y" << G4endl;
+  if (meanderSpanY > 2.*halfXY) {
+    G4cout << "### WARNING: meander span " << meanderSpanY/mm
+           << " mm exceeds the substrate width " << 2.*halfXY/mm
+           << " mm — reduce RISQ_NUM_STRIPS" << G4endl;
+  }
+
   // ── Load and register Si lattice ──────────────────────────────────────────
   G4LatticeManager* LM = G4LatticeManager::GetLatticeManager();
 
@@ -352,6 +483,11 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
   // SiO2 top face / world: diffuse reflection
   new G4CMPLogicalBorderSurface("border_SiO2_world_top",
                                   phys_SiO2, fWorldPhys, fSiVacuumInterface);
+
+  // SiO2 / WSi microwire: absorbing, instrumented. This is the boundary the
+  // INDIRECT (substrate -> phonon -> wire) channel is measured at.
+  new G4CMPLogicalBorderSurface("border_SiO2_WSiWire",
+                                  phys_SiO2, phys_wire, fSiO2WSiInterface);
 
   // Si/SiO2 interface: fully transmissive — phonons cross freely.
   // G4CMP transmits phonons by default when no absorption/reflection is set.
@@ -413,15 +549,24 @@ void RISQTutorialDetectorConstruction::AttachPhononSensor(
 {
   if (!surfProp) return;
 
+  // NB the trailing "true" is required: these are G4CMP-specific keys that
+  // Geant4 10.7's G4MaterialPropertiesTable does not know, and AddConstProperty
+  // throws a fatal mat207 unless createNewKey is set. This never showed up
+  // before because nothing called this function.
+  //
+  // CAVEAT: the values below are the tutorial's ALUMINIUM film defaults
+  // (vSound 3.48 km/s, gapEnergy 1.6 meV) and filmAbsorption is 0.0, i.e. the
+  // sensor currently absorbs nothing. They must be replaced with WSi numbers
+  // before the phonon-collection efficiency at the wire means anything.
   auto sensorProp = surfProp->GetPhononMaterialPropertiesTablePointer();
-  sensorProp->AddConstProperty("filmAbsorption",      0.0);
-  sensorProp->AddConstProperty("filmThickness",       90.*CLHEP::nm);
-  sensorProp->AddConstProperty("gapEnergy",           1.6e-3*CLHEP::eV);
-  sensorProp->AddConstProperty("lowQPLimit",          3.);
-  sensorProp->AddConstProperty("phononLifetime",      4.17*CLHEP::ps);
-  sensorProp->AddConstProperty("phononLifetimeSlope", 0.29);
-  sensorProp->AddConstProperty("vSound",              3.480*CLHEP::km/CLHEP::s);
-  sensorProp->AddConstProperty("subgapAbsorption",    0.0);
+  sensorProp->AddConstProperty("filmAbsorption",      0.0,                      true);
+  sensorProp->AddConstProperty("filmThickness",       90.*CLHEP::nm,            true);
+  sensorProp->AddConstProperty("gapEnergy",           1.6e-3*CLHEP::eV,         true);
+  sensorProp->AddConstProperty("lowQPLimit",          3.,                       true);
+  sensorProp->AddConstProperty("phononLifetime",      4.17*CLHEP::ps,           true);
+  sensorProp->AddConstProperty("phononLifetimeSlope", 0.29,                     true);
+  sensorProp->AddConstProperty("vSound",              3.480*CLHEP::km/CLHEP::s, true);
+  sensorProp->AddConstProperty("subgapAbsorption",    0.0,                      true);
 
   surfProp->SetPhononElectrode(new G4CMPPhononElectrode);
 }

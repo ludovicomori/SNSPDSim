@@ -39,12 +39,15 @@ private:
   G4Material* fTungsten;
   G4Material* fSilicon;
   G4Material* fNiobium;
+  G4Material* fWSi;            // Tungsten silicide — the SMSPD microwire
 
   // World physical volume
   G4VPhysicalVolume* fWorldPhys;
 
   // Surface property for Si/vacuum boundary
   G4CMPSurfaceProperty* fSiVacuumInterface;
+  // Surface property for the oxide/microwire boundary (phonon absorption site)
+  G4CMPSurfaceProperty* fSiO2WSiInterface;
 
   // Sensitive detector
   G4CMPElectrodeSensitivity* fSuperconductorSensitivity;
