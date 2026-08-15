@@ -138,6 +138,34 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
   const G4double halfSi    = siThick   / 2.;
   const G4double halfSiO2  = sio2Thick / 2.;
 
+  // ── Stepping / tracking limits (G4UserLimits, applied per layer below) ─────
+  // WHICH PARTICLES EACH LIMIT ACTUALLY BINDS (verified with
+  // /particle/select phononTS + /particle/process/dump):
+  //   SetMaxAllowedStep needs the "StepLimiter" process, which
+  //   G4StepLimiterPhysics attaches to CHARGED particles only. Phonons do NOT
+  //   carry it, so max-step controls the sampling granularity of the ionisation
+  //   track, NOT phonon trajectories (phonons fly ballistically between
+  //   scatters anyway, so a long straight step there is physically correct).
+  //   SetUserMaxTime is enforced by "UserSpecialCut", which phonons DO carry —
+  //   so the time window below is the limit that actually shapes phonon output.
+  //
+  // Max step: same rule in both layers — at least 20 steps across the layer's
+  // OWN thickness. Applying the thin-oxide value to the 525 um substrate would
+  // cost ~37,500 steps per crossing for no extra physics.
+  const G4double maxStepSi   = siThick   / 20.;   // 26.25 um
+  const G4double maxStepSiO2 = sio2Thick / 20.;   // 14 nm
+
+  // Max tracking time: the phonon collection window, and the knob that decides
+  // how much of the substrate->wire transport we actually see.
+  //   transverse sound speed in Si ~5400 m/s = 5.4 um/ns  (CrystalMaps/Si/config.txt)
+  //   one 525 um substrate crossing ~ 525/5.4 ~ 97 ns
+  // So 100 ns is exactly ONE ballistic traversal: it kills phonons just as they
+  // first reach the far face, before any reflection can return them. 1 us gives
+  // ~10 crossings, enough for ballistic arrival plus several boundary
+  // reflections while still terminating tracks. Both layers get the SAME value:
+  // an asymmetric window would kill phonons on one side of the interface only.
+  const G4double maxTrackTime = 1.0*CLHEP::microsecond;
+
   // Z positions (Si bottom face at -halfSi, SiO2 top face at halfSi+sio2Thick)
   // Si   centre: z = 0
   // SiO2 centre: z = halfSi + halfSiO2
@@ -248,17 +276,10 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
   log_Si->SetVisAttributes(
       new G4VisAttributes(G4Colour(0.5, 0.5, 1.0, 0.4)));  // blue-ish
 
-/*
-  G4UserLimits* timeCutSi = new G4UserLimits();
-  timeCutSi->SetUserMaxTime(100.0 * CLHEP::nanosecond);
-  log_Si->SetUserLimits(timeCutSi);
-  */
-  // Max step = sio2Thick/20 = 14 nm — at least 20 steps through the thinnest layer
-const G4double maxStep = sio2Thick * 1000000.;
-G4UserLimits* stepLimitSi = new G4UserLimits();
-stepLimitSi->SetMaxAllowedStep(maxStep);
-stepLimitSi->SetUserMaxTime(1000000.0 * CLHEP::nanosecond);
-log_Si->SetUserLimits(stepLimitSi);
+  G4UserLimits* limitsSi = new G4UserLimits();
+  limitsSi->SetMaxAllowedStep(maxStepSi);
+  limitsSi->SetUserMaxTime(maxTrackTime);
+  log_Si->SetUserLimits(limitsSi);
 
   // ── SiO2 overlayer ────────────────────────────────────────────────────────
   G4Box* solid_SiO2 = new G4Box("SiO2Solid", halfXY, halfXY, halfSiO2);
@@ -274,20 +295,19 @@ log_Si->SetUserLimits(stepLimitSi);
   log_SiO2->SetVisAttributes(
       new G4VisAttributes(G4Colour(1.0, 0.8, 0.3, 0.6)));  // gold
 
-/*
-  G4UserLimits* timeCutSiO2 = new G4UserLimits();
-  timeCutSiO2->SetUserMaxTime(100.0 * CLHEP::nanosecond);
-  log_SiO2->SetUserLimits(timeCutSiO2);
-  */
-  G4UserLimits* stepLimitSiO2 = new G4UserLimits();
-stepLimitSiO2->SetMaxAllowedStep(maxStep);   // reuses maxStep from Si block above
-stepLimitSiO2->SetUserMaxTime(100.0 * CLHEP::nanosecond);
-log_SiO2->SetUserLimits(stepLimitSiO2);
+  G4UserLimits* limitsSiO2 = new G4UserLimits();
+  limitsSiO2->SetMaxAllowedStep(maxStepSiO2);
+  limitsSiO2->SetUserMaxTime(maxTrackTime);
+  log_SiO2->SetUserLimits(limitsSiO2);
 
-// After SetUserLimits for SiO2:
-G4Region* sio2Region = new G4Region("SiO2Region");
-sio2Region->AddRootLogicalVolume(log_SiO2);
-G4cout << "### DetectorConstruction: SiO2Region created" << G4endl;
+  // Region for the SiO2-specific production cut set in RISQTutorialPhysicsList.
+  G4Region* sio2Region = new G4Region("SiO2Region");
+  sio2Region->AddRootLogicalVolume(log_SiO2);
+  G4cout << "### DetectorConstruction: SiO2Region created" << G4endl;
+
+  G4cout << "### Limits: maxStep Si = " << maxStepSi/um << " um, SiO2 = "
+         << maxStepSiO2/nm << " nm; maxTrackTime = "
+         << maxTrackTime/CLHEP::nanosecond << " ns" << G4endl;
 
   // ── Load and register Si lattice ──────────────────────────────────────────
   G4LatticeManager* LM = G4LatticeManager::GetLatticeManager();

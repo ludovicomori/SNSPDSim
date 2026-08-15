@@ -96,14 +96,30 @@ void RISQTutorialSteppingAction::UserSteppingAction(const G4Step* step)
   G4double edep    = step->GetTotalEnergyDeposit() / CLHEP::eV;
 
   // ── Map process name → integer ID ─────────────────────────────────────────
+  // Names must match the process table exactly (verify with /process/list and
+  // /particle/select phononTS + /particle/process/dump). Two of the original
+  // names matched no real process: boundary reflection is
+  // "G4CMPPhononBoundary", not "phononReflection", and the UserMaxTime limit is
+  // enforced by a process named "UserSpecialCut".
+  //
+  // CAVEAT measured on a 1e-4 run: IDs 3 and 5 still come out empty. At a
+  // geometric boundary it is Transportation that defines the step (the boundary
+  // process only supplies the PostStepDoIt), so reflections are counted in
+  // procID 4 and cannot be separated by process name alone — use the pre/post
+  // volume or a Z-position cut instead. procID 0 is not an error: it collects
+  // the EM processes (eIoni, msc, ...) of the charged shower, which this
+  // phonon-oriented map never enumerated.
   G4int procID = 0;
   if (post->GetProcessDefinedStep()) {
     G4String proc = post->GetProcessDefinedStep()->GetProcessName();
     if      (proc.find("phononScattering")     != G4String::npos) procID = 1;
     else if (proc.find("phononDownconversion") != G4String::npos) procID = 2;
-    else if (proc.find("phononReflection")     != G4String::npos) procID = 3;
+    else if (proc.find("PhononBoundary")       != G4String::npos) procID = 3;
     else if (proc.find("Transportation")       != G4String::npos) procID = 4;
-    else if (proc.find("UserMaxTime")          != G4String::npos) procID = 5;
+    else if (proc.find("UserSpecialCut")       != G4String::npos) procID = 5;
+    else if (proc.find("TrackLimiter")         != G4String::npos) procID = 6;
+    else if (proc.find("PolycrystalElastic")   != G4String::npos) procID = 7;
+    else if (proc.find("scPairBreaking")       != G4String::npos) procID = 8;
   }
 
   // ── Fill ntuple row (columns 0–18 match RunAction schema) ─────────────────
