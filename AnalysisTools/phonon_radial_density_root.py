@@ -64,11 +64,17 @@ PTYPE_CMAP = {
     "mu-":           "pink",
 }
 
-# Ballistic speeds in Si (mm/ns) — drawn only on phonon radial panels
+# Ballistic speeds in Si, in mm/ns — drawn only on phonon radial panels.
+#
+# UNIT BUG FIXED: these were stored as 8.97 / 5.77 / 3.35 and labelled "mm/ns",
+# but those figures are km/s (equivalently um/ns), so every guide line was 1000x
+# too fast and shot off the right edge of the panel on the first time bin —
+# which is why no velocity lines were ever visible. Same 1000x slip that sat in
+# kMaxGlobalTime: 9000 m/s = 9 um/ns = 0.009 mm/ns, NOT 9 mm/ns.
 PHONON_SPEEDS = {
-    "$v_L$=8.97":    8.97,
-    "$v_{TF}$=5.77": 5.77,
-    "$v_{TS}$=3.35": 3.35,
+    "$v_L$=8.97 km/s":    8.97e-3,
+    "$v_{TF}$=5.77 km/s": 5.77e-3,
+    "$v_{TS}$=3.35 km/s": 3.35e-3,
 }
 PHONON_PTYPES = {1, 2, 3}
 
@@ -272,11 +278,36 @@ def make_panel(fig, ax, density, x_edges, t_edges,
         ta = np.logspace(np.log10(t_edges[0]), np.log10(t_edges[-1]), 100) if log_y else np.array([tmin, t_edges[-1]])
         for (lbl, v), c in zip(PHONON_SPEEDS.items(), cols):
             ax.plot(v*ta, ta, "--", color=c, lw=1.2,
-                    alpha=0.9, label=f"{lbl} mm/ns")
+                    alpha=0.9, label=lbl)
         ax.legend(fontsize=7, loc="upper left", framealpha=0.7)
 
 
 # ── Plot builder ──────────────────────────────────────────────────────────────
+
+# Max panels per row. Everything used to be forced onto a SINGLE row: with the
+# 7 species a real run produces (3 phonon modes + 2 carriers + proton + "all"),
+# each panel was squeezed to ~2.5 in wide while still carrying its own colourbar,
+# so the axis labels, tick labels and colourbar labels all collided and the
+# r axis collapsed to an unreadable sliver. Wrapping into a grid fixes it.
+MAX_COLS = 4
+
+
+def _panel_grid(n_panels, panel_w=5.0, panel_h=4.2):
+    """Create a wrapped grid of panels; returns (fig, flat list of n_panels axes).
+
+    Any surplus axes in the last row are removed so they do not show up as empty
+    boxes.
+    """
+    ncols = min(MAX_COLS, n_panels)
+    nrows = int(np.ceil(n_panels / ncols))
+    fig, axes = plt.subplots(nrows, ncols,
+                             figsize=(panel_w*ncols, panel_h*nrows),
+                             constrained_layout=True)
+    axes = np.atleast_1d(axes).ravel()
+    for ax in axes[n_panels:]:
+        fig.delaxes(ax)
+    return fig, list(axes[:n_panels])
+
 
 def make_plots(df, cx, cy, nr, rmin, rmax, ntheta, nt,
                tmin, tmax, log_scale, log_y, output_prefix, show=False,
@@ -289,13 +320,9 @@ def make_plots(df, cx, cy, nr, rmin, rmax, ntheta, nt,
         modes[name] = (p, df[df["ptype"]==p])
 
     n_panels = 1 + len(modes)
-    panel_w  = min(5.0, 18.0/n_panels)
 
     # ── PLOT 1: radial ────────────────────────────────────────────────────────
-    fig1, axes1 = plt.subplots(1, n_panels,
-                                figsize=(panel_w*n_panels, 5.0),
-                                constrained_layout=True)
-    if n_panels==1: axes1=[axes1]
+    fig1, axes1 = _panel_grid(n_panels)
     fig1.suptitle(
         f"Radial density  |  source ({cx:.1f},{cy:.1f}) mm  "
         f"|  colour: steps mm⁻² ns⁻¹",
@@ -325,10 +352,7 @@ def make_plots(df, cx, cy, nr, rmin, rmax, ntheta, nt,
     plt.close(fig1)
 
     # ── PLOT 2: angular ───────────────────────────────────────────────────────
-    fig2, axes2 = plt.subplots(1, n_panels,
-                                figsize=(panel_w*n_panels, 5.0),
-                                constrained_layout=True)
-    if n_panels==1: axes2=[axes2]
+    fig2, axes2 = _panel_grid(n_panels)
     fig2.suptitle(
         f"Angular density  |  source ({cx:.1f},{cy:.1f}) mm  "
         f"|  colour: steps deg⁻¹ ns⁻¹",
@@ -361,10 +385,7 @@ def make_plots(df, cx, cy, nr, rmin, rmax, ntheta, nt,
         df, cx, cy, nr, rmin, rmax, nt, tmin, tmax, log_y=log_y)
 
     if ke_all is not None:
-        fig3, axes3 = plt.subplots(1, n_panels,
-                                    figsize=(panel_w*n_panels, 5.0),
-                                    constrained_layout=True)
-        if n_panels==1: axes3=[axes3]
+        fig3, axes3 = _panel_grid(n_panels)
         fig3.suptitle(
             f"Mean kinetic energy  |  source ({cx:.1f},{cy:.1f}) mm  "
             f"|  colour: mean KE [eV]",
@@ -447,9 +468,26 @@ def main():
         tmin = float(active_times.min()) * 0.5 if not active_times.empty else 0.1
         print(f"  [Warning] --log_y specified with tmin=0. Adjusted tmin to {tmin:.3f} ns to allow log calculations.")
 
-    rmax = args.rmax or float(
-        np.sqrt(max(abs(4.0-args.cx),abs(-4.0-args.cx))**2 +
-                max(abs(4.0-args.cy),abs(-4.0-args.cy))**2)*1.05)
+    # Default r range from the DATA, not from a guessed world size.
+    #
+    # This used to assume a +-4 mm world and return a fixed rmax of 5.94 mm. Our
+    # chip is 1 x 1 mm, and the radial distribution is extremely skewed (median
+    # ~0.11 mm, p99 ~1.75 mm, with a thin tail to ~7 mm of phonons that have
+    # escaped into the world volume). A fixed 5.94 mm axis therefore squashed
+    # 99% of the substrate physics into the leftmost ~30% of the panel, and the
+    # far tail still overflowed. Use a high percentile so the bulk is legible;
+    # pass --rmax explicitly to see the escaping tail.
+    if args.rmax:
+        rmax = float(args.rmax)
+    else:
+        _xm = 0.5*(df["preX"].values + df["postX"].values)
+        _ym = 0.5*(df["preY"].values + df["postY"].values)
+        _r  = np.sqrt((_xm-args.cx)**2 + (_ym-args.cy)**2)
+        rmax = float(np.percentile(_r, 99.0)) if len(_r) else 1.0
+        if rmax <= args.rmin:
+            rmax = float(_r.max()) if len(_r) and _r.max() > args.rmin else args.rmin + 1.0
+        print(f"  [auto] rmax = {rmax:.3f} mm (99th pct of r; "
+              f"max in file {float(_r.max()):.3f} mm)")
 
     print(f"  Axis limits:  r=[{args.rmin:.2f}, {rmax:.2f}] mm  "
           f"t=[{tmin:.2f}, {tmax:.2f}] ns")
