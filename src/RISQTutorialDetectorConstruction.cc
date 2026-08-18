@@ -639,10 +639,21 @@ void RISQTutorialDetectorConstruction::AttachPhononSensor(
   // throws a fatal mat207 unless createNewKey is set. This never showed up
   // before because nothing called this function.
   //
-  // CAVEAT: vSound and gapEnergy below are still the tutorial's ALUMINIUM film
-  // defaults (3.48 km/s, 1.6 meV). WSi (Tc ~ 3.4 K) has a gap nearer 1.4 meV
-  // and a sound speed nearer 4 km/s. Replace them before any collection
+  // CAVEAT: these are NIOBIUM values, inherited from the SNSPDHighEnergy donor
+  // (DetectorConstruction.cc:871-875), NOT aluminium and NOT WSi:
+  //   gapEnergy      1.6 meV   donor: "Nuss and Goossen mention that Nb has a
+  //                            delta value closer to this"
+  //   phononLifetime 4.17 ps   donor: "Kaplan paper says 242ps for Al, same
+  //                            table says 4.17ps ... for Nb"
+  //   vSound         3.48 km/s donor: "True for room temperature, probably good
+  //                            to 10%ish - should follow up"
+  // For reference G4CMP's own Al example (G4CMPKaplanQP.cc header) uses
+  // gapEnergy 173.7 ueV and phononLifetime 242 ps — an order of magnitude apart,
+  // so the Al/Nb distinction is not cosmetic.
+  //
+  // WSi (Tc ~ 3.4 K) wants a gap nearer 1.4 meV. Replace before any collection
   // efficiency from this sensor is quoted as physics.
+  // phononLifetimeSlope 0.29 and lowQPLimit 3. are G4CMP's generic defaults.
   //
   // filmAbsorption is used by G4CMP as a bare probability — G4CMPPhononElectrode
   // .cc does literally "G4UniformRand() < filmAbsorption", with no energy or
