@@ -61,23 +61,31 @@ void RISQTutorialSensitivity::EndOfEvent(G4HCofThisEvent* HCE) {
   }
       
     
-  // Do hit output writing to file
-  if (hitOutput.good()) {    
+  // Do hit output writing to file.
+  //
+  // FIXED: this used to emit 15 SPACE-separated fields under a 16-column
+  // COMMA-separated header, so the file was neither valid CSV nor aligned with
+  // its own header, and the trailing "Volume Name" column was never written.
+  // The volume is not recoverable here — G4CMPElectrodeHit carries no volume
+  // and G4CMP::FillHit does not set one — so that column has been dropped from
+  // the header rather than filled with a guess. The SD is attached to the
+  // microwire only, so every row in this file is by construction a wire hit.
+  if (hitOutput.good()) {
     for (G4CMPElectrodeHit* hit : *hitVec) {
-      hitOutput << runMan->GetCurrentRun()->GetRunID() << ' '
-                << runMan->GetCurrentEvent()->GetEventID() << ' '
-                << hit->GetTrackID() << ' '
-                << hit->GetParticleName() << ' '
-                << hit->GetStartEnergy()/eV << ' '
-                << hit->GetStartPosition().getX()/mm << ' '
-                << hit->GetStartPosition().getY()/mm << ' '
-                << hit->GetStartPosition().getZ()/mm << ' '
-                << hit->GetStartTime()/ns << ' '
-                << hit->GetEnergyDeposit()/eV << ' '
-                << hit->GetWeight() << ' '
-                << hit->GetFinalPosition().getX()/mm << ' '
-                << hit->GetFinalPosition().getY()/mm << ' '
-                << hit->GetFinalPosition().getZ()/mm << ' '
+      hitOutput << runMan->GetCurrentRun()->GetRunID() << ','
+                << runMan->GetCurrentEvent()->GetEventID() << ','
+                << hit->GetTrackID() << ','
+                << hit->GetParticleName() << ','
+                << hit->GetStartEnergy()/eV << ','
+                << hit->GetStartPosition().getX()/mm << ','
+                << hit->GetStartPosition().getY()/mm << ','
+                << hit->GetStartPosition().getZ()/mm << ','
+                << hit->GetStartTime()/ns << ','
+                << hit->GetEnergyDeposit()/eV << ','
+                << hit->GetWeight() << ','
+                << hit->GetFinalPosition().getX()/mm << ','
+                << hit->GetFinalPosition().getY()/mm << ','
+                << hit->GetFinalPosition().getZ()/mm << ','
                 << hit->GetFinalTime()/ns << '\n';
     }
   }
@@ -95,10 +103,12 @@ void RISQTutorialSensitivity::SetHitOutputFile(const G4String &fn) {
                   FatalException, msg);
       hitOutput.close();
     } else {
+      // 15 columns, matching EndOfEvent exactly. "Volume Name" was removed:
+      // it was never written, and the hit object carries no volume.
       hitOutput << "Run ID,Event ID,Track ID,Particle Name,Start Energy [eV],"
 		<< "Start X [mm],Start Y [mm],Start Z [mm],Start Time [ns],"
 		<< "Energy Deposited [eV],Track Weight,End X [mm],End Y [mm],End Z [mm],"
-		<< "Final Time [ns],Volume Name\n";
+		<< "Final Time [ns]\n";
     }
   }
 }

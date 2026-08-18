@@ -580,11 +580,36 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
   }
                                   
 
-  // ── Sensitive detector on Si bottom face ──────────────────────────────────
+  // ── Sensitive detector ────────────────────────────────────────────────────
+  // RISQTutorialSensitivity::IsHit() already selects exactly what the INDIRECT
+  // channel needs — a phononL/TF/TS killed at a geometric boundary with a
+  // non-zero non-ionizing deposit. It was attached only to log_Si, inherited
+  // from the tutorial's qubit-chip geometry where the substrate face WAS the
+  // readout. On this device the readout is the microwire, so attach it there.
+  //
+  // ATTACH TO THE PROPAGATION MEDIUM, NOT THE FILM. Geant4 invokes an SD for
+  // the volume a step OCCURS IN (the pre-step volume). A phonon absorbed on the
+  // wire is still travelling in the oxide when it dies: measured, 409 of 2129
+  // phonon tracks ended with pre-step volume SiO2 and ZERO ended in the wire.
+  // Attaching only to log_wire therefore produced an empty hit file. This is
+  // also why G4CMP's own phonon example attaches its sensitivity to the crystal
+  // rather than to the electrode.
+  //
+  // log_wire is kept attached too: harmless, and it catches any phonon that
+  // does get inside the film if a lattice is ever registered there.
+  //
+  // Attribution: G4CMP::FillHit records no volume on a G4CMPElectrodeHit, so
+  // hits cannot be labelled by volume in the output. That is acceptable ONLY
+  // because the wire interface is the sole absorbing surface in this geometry —
+  // every other surface has pAbsProb = 0 and carries no electrode, and IsHit
+  // additionally demands a non-zero non-ionizing deposit. If a second absorber
+  // is ever added, this collapses and needs a separate named SD instance.
   G4SDManager* SDman = G4SDManager::GetSDMpointer();
   if (!fSuperconductorSensitivity)
     fSuperconductorSensitivity = new RISQTutorialSensitivity("PhononElectrode");
   SDman->AddNewDetector(fSuperconductorSensitivity);
+  log_wire->SetSensitiveDetector(fSuperconductorSensitivity);
+  if (sio2HasLattice) log_SiO2->SetSensitiveDetector(fSuperconductorSensitivity);
   log_Si->SetSensitiveDetector(fSuperconductorSensitivity);
   
   
