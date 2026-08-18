@@ -1,0 +1,57 @@
+# =============================================================================
+# throwProton_cuts.mac
+#   Proton batch run (inspired by throwProton_batch.mac) showing the runtime
+#   knobs available after the Option-3 cut work.
+#
+#   IMPORTANT — what is and isn't a macro parameter:
+#     * The low-energy FLOOR (EM MinEnergy + production-cut-table energy range,
+#       currently 50 eV) is a COMPILE-TIME default in RISQTutorialPhysicsList.
+#       It is the physically dominant knob for these fine cuts, but it is NOT
+#       settable from a macro — change it in the PhysicsList and rebuild.
+#     * The production-cut LENGTHS can be changed per run with standard Geant4
+#       commands, issued AFTER /run/initialize (they rebuild the cut tables).
+#     * G4CMP phonons/charges are NOT subject to the EM floor — they are gated
+#       by G4CMP's own band-gap / EminPhonons / EminCharges, so nothing here
+#       thresholds them; the /g4cmp/ lines below only DOWNSAMPLE them.
+# =============================================================================
+
+/run/initialize
+
+# ── Production-cut lengths (runtime override; must follow /run/initialize) ────
+# SiO2 oxide layer — the region command works. Example: coarsen it to 5 nm
+# (physical default baked in the PhysicsList is 1 nm; set it back to 1 nm to
+# restore the default behaviour).
+/run/setCutForRegion SiO2Region 5 nm
+# Global (Si / world) cut: NB currently NOT overridable this way — SetCuts()
+# pins per-particle global cuts, so this line has no effect. Change the global
+# cut in RISQTutorialPhysicsList::SetCuts() and rebuild if you need it.
+# /run/setCut 10 nm
+
+# ── Verbosity: 0 = fast production; 2 = per-step print (debug / animation) ────
+/tracking/verbose 0
+/tracking/storeTrajectory 0
+
+# ── G4CMP downsampling (statistical weights — the main CPU knob) ──────────────
+#   1.0 = keep every quantum (slow);  f<1 = keep fraction f, each with weight 1/f.
+/g4cmp/producePhonons 1e-4
+/g4cmp/produceCharges 0
+/g4cmp/sampleLuke     1e-4
+
+# Phonon collection at the wire (see DetectorConstruction: BOTH are required)
+# wireReflProb MUST stay 1.0: the wire has no lattice, and any transmission
+# attempt into a lattice-less volume is a FatalException (PhononBoundary001).
+# Collection works anyway - the electrode is tested BEFORE reflProb.
+/g4cmp/wireReflProb   1.0
+/g4cmp/filmAbsorption 0.9
+
+# ── Beam: proton fired into the -Z face of the slab ──────────────────────────
+#   Slab Z spans ~[-0.2625, +0.2625] mm; start just above and go downward.
+/gps/number 1
+/gps/particle proton
+/gps/pos/type Point
+/gps/pos/centre 0.0 0.0 0.5 mm
+/gps/direction 0 0 -1
+/gps/ene/type Mono
+/gps/energy 50 keV          # sandbox energy; use 120 GeV for the real test beam
+
+/run/beamOn 1
