@@ -36,6 +36,7 @@
 //     ~/ubuntu-sandbox/ ./RISQTutorial ../G4Macros/throwProton_batch.mac
 
 #include "RISQTutorialDetectorConstruction.hh"
+#include "RISQTutorialConfigManager.hh"
 #include "RISQTutorialSensitivity.hh"
 #include "G4CMPPhononElectrode.hh"
 #include "G4CMPElectrodeSensitivity.hh"
@@ -142,8 +143,45 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
   //           Si→SiO2 border then uses the diffuse-reflecting
   //           fSiVacuumInterface, since transmission into a lattice-less
   //           volume is undefined.
+  //
+  // MEASURED CONSEQUENCE (2026-08-17, throwProton_cuts.mac, 1e-4 sampling).
+  // This flag decides whether the INDIRECT channel exists at all, because the
+  // oxide is the only path between the substrate and the wire:
+  //   false : ZERO phonon steps in the wire. All 16455 phonon steps tagged to
+  //           the oxide sat at postZ = 0.262500 mm exactly (the Si/SiO2 face)
+  //           with procID 4 — i.e. they touched the diffuse reflector and came
+  //           straight back. The oxide behaved as a perfect mirror.
+  //   true  : phonons cross the oxide (steps span the full 0.262500 ->
+  //           0.262780 mm thickness, 3065 reaching the top face) and register
+  //           1016 boundary touches on the wire's bottom face, from 565
+  //           distinct tracks (TS 524 / TF 369 / L 123). Median arrival 89 ns,
+  //           consistent with one ~97 ns ballistic 525 um crossing at
+  //           5.4 um/ns. Direct channel unchanged at 363.5 eV.
+  //
+  //           NB those 1016 are ARRIVALS, not penetration: every one is a
+  //           zero-length step at preZ = postZ = 0.2627800 mm with procID 4,
+  //           because fSiO2WSiInterface sets pReflProb = 1.0 (the wire is a
+  //           perfect phonon mirror) and filmAbsorption = 0.0 in the attached
+  //           sensor. Phonons deposit 0.000 eV in the wire. Collecting them
+  //           needs BOTH of those numbers changed.
+  //
+  // ⚠ CONSTRAINT — with the lattice ON you MUST run /g4cmp/produceCharges 0.
+  // The SiO2 configs (both SiO2_alpha and SiO2_amorph, which are identical
+  // apart from a blank line) declare phonon parameters ONLY — no bandgap, no
+  // pairEnergy, no valleys. Asking G4CMP for charges in that lattice aborts
+  // the run with std::bad_alloc on the first proton step. Note this is NOT
+  // the B1 "valley index out of bounds" crash: that message never appears.
+  // Since /g4cmp/produceCharges is global, there is currently no way to have
+  // drift charges in the Si AND phonon transport in the oxide at the same
+  // time. Resolving that needs a charge-capable SiO2 lattice.
+  //
+  // Default stays false so existing charge-producing macros keep working.
+  // Enable without a rebuild:  RISQ_SIO2_LATTICE=1 ./RISQTutorial <macro>
   // ══════════════════════════════════════════════════════════════════════════
-  const G4bool sio2HasLattice = false;
+  G4bool sio2HasLattice = false;
+  if (const char* envSiO2 = std::getenv("RISQ_SIO2_LATTICE")) {
+    sio2HasLattice = (std::atoi(envSiO2) != 0);
+  }
 
   // ── Geometry parameters ───────────────────────────────────────────────────
   // Both layers share the same XY footprint.
@@ -217,15 +255,21 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
         anhCoeffs, diffCoeffs, specCoeffs,
         GHz, GHz, GHz);
 
-    // Oxide -> WSi microwire: the absorbing interface. Phonons arriving here
-    // are the INDIRECT signal, so this surface carries the phonon sensor and
-    // absorbs rather than reflects (absProb 1.0). The donor defines a matching
-    // "SiO2WSiInterface"; its numeric scattering constants are reused verbatim
-    // from the slab/vacuum set above because no measured WSi values are
-    // available yet — refine once we have them.
+    // Oxide -> WSi microwire: where the INDIRECT signal is meant to be scored.
+    // The donor defines a matching "SiO2WSiInterface"; its numeric scattering
+    // constants are reused verbatim from the slab/vacuum set above because no
+    // measured WSi values are available yet — refine once we have them.
+    //
+    // CORRECTION: an earlier comment here claimed this surface "absorbs rather
+    // than reflects (absProb 1.0)". That misread the argument list. The 1.0 is
+    // the 9th argument, qpAbsProb (Bogoliubov QUASIPARTICLE absorption). The
+    // phonon block is the middle four: pAbsProb=0.0, pReflProb=<configurable>,
+    // pSpecProb=0.0, pMinK=0.0. With reflProb at its 1.0 default the wire is a
+    // perfect phonon MIRROR — measured as 1016 zero-length boundary touches at
+    // preZ=postZ=0.2627800 mm depositing 0.000 eV.
     fSiO2WSiInterface = new G4CMPSurfaceProperty("SiO2WSiInterface",
         0.0, 1.0, 0.0, 0.0,
-        0.0, 1.0, 0.0, 0.0,
+        0.0, RISQTutorialConfigManager::GetWireReflProb(), 0.0, 0.0,
         1.0, 0.0);
     fSiO2WSiInterface->AddScatteringProperties(
         anhCutoff, reflCutoff,
@@ -233,6 +277,11 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
         GHz, GHz, GHz);
     AttachPhononSensor(fSiO2WSiInterface);
   }
+
+  // Publish the wire surface so macro commands can reach its properties table
+  // later, then apply the current collection settings.
+  fgWireSurface = fSiO2WSiInterface;
+  ApplyCollectionParameters();
 
   // ══════════════════════════════════════════════════════════════════════════
   // LAYER 1 — Si substrate (bottom layer, proton exits through it)
@@ -544,6 +593,42 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
 
 //....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
 
+G4CMPSurfaceProperty* RISQTutorialDetectorConstruction::fgWireSurface = nullptr;
+
+//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
+
+void RISQTutorialDetectorConstruction::ApplyCollectionParameters()
+{
+  const G4double refl = RISQTutorialConfigManager::GetWireReflProb();
+  const G4double absp = RISQTutorialConfigManager::GetFilmAbsorption();
+
+  if (fgWireSurface) {
+    auto mpt = fgWireSurface->GetPhononMaterialPropertiesTablePointer();
+    mpt->AddConstProperty("reflProb",       refl, true);
+    mpt->AddConstProperty("filmAbsorption", absp, true);
+  }
+
+  G4cout << "### Wire phonon collection: reflProb = " << refl
+         << ", filmAbsorption = " << absp << G4endl;
+
+  // Two independent ways to collect nothing, so warn about each separately.
+  if (absp <= 0.0) {
+    G4cout << "###   -> filmAbsorption = 0: the sensor absorbs NOTHING, so no "
+           << "phonon is ever collected at the wire." << G4endl;
+  }
+  // The electrode is tested BEFORE reflProb in G4CMPBoundaryUtils, so
+  // reflProb = 1 does NOT block collection — it only stops phonons entering
+  // the film's bulk. Keep it at 1 while the wire carries no lattice: any
+  // transmission attempt into a lattice-less volume is a hard
+  // FatalException (PhononBoundary001), verified by running it.
+  if (refl < 1.0) {
+    G4cout << "### WARNING: wireReflProb < 1 with no lattice on the wire will "
+           << "abort the run (PhononBoundary001)." << G4endl;
+  }
+}
+
+//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
+
 void RISQTutorialDetectorConstruction::AttachPhononSensor(
     G4CMPSurfaceProperty* surfProp)
 {
@@ -554,13 +639,21 @@ void RISQTutorialDetectorConstruction::AttachPhononSensor(
   // throws a fatal mat207 unless createNewKey is set. This never showed up
   // before because nothing called this function.
   //
-  // CAVEAT: the values below are the tutorial's ALUMINIUM film defaults
-  // (vSound 3.48 km/s, gapEnergy 1.6 meV) and filmAbsorption is 0.0, i.e. the
-  // sensor currently absorbs nothing. They must be replaced with WSi numbers
-  // before the phonon-collection efficiency at the wire means anything.
+  // CAVEAT: vSound and gapEnergy below are still the tutorial's ALUMINIUM film
+  // defaults (3.48 km/s, 1.6 meV). WSi (Tc ~ 3.4 K) has a gap nearer 1.4 meV
+  // and a sound speed nearer 4 km/s. Replace them before any collection
+  // efficiency from this sensor is quoted as physics.
+  //
+  // filmAbsorption is used by G4CMP as a bare probability — G4CMPPhononElectrode
+  // .cc does literally "G4UniformRand() < filmAbsorption", with no energy or
+  // angle dependence and nothing derived from acoustic impedance. It is a
+  // calibration knob, not a computed quantity, so it is exposed to macros via
+  // /g4cmp/filmAbsorption rather than hard-coded here.
   auto sensorProp = surfProp->GetPhononMaterialPropertiesTablePointer();
-  sensorProp->AddConstProperty("filmAbsorption",      0.0,                      true);
-  sensorProp->AddConstProperty("filmThickness",       90.*CLHEP::nm,            true);
+  sensorProp->AddConstProperty("filmAbsorption",
+                               RISQTutorialConfigManager::GetFilmAbsorption(), true);
+  // Was 90 nm, copied from the tutorial's aluminium sensor. Our wire is 3 nm.
+  sensorProp->AddConstProperty("filmThickness",       3.*CLHEP::nm,             true);
   sensorProp->AddConstProperty("gapEnergy",           1.6e-3*CLHEP::eV,         true);
   sensorProp->AddConstProperty("lowQPLimit",          3.,                       true);
   sensorProp->AddConstProperty("phononLifetime",      4.17*CLHEP::ps,           true);

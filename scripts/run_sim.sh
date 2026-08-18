@@ -90,6 +90,10 @@ cp "$MACRO" "$RUN_DIR/config/macro.mac"
   echo "user         : $(whoami)"
   echo "macro        : $MACRO"
   echo "container    : $CONTAINER"
+  # Geometry/physics env overrides read by DetectorConstruction. Recorded here
+  # because they change the simulated device without changing a tracked file.
+  echo "RISQ_SIO2_LATTICE : ${RISQ_SIO2_LATTICE:-<unset, oxide lattice OFF>}"
+  echo "RISQ_NUM_STRIPS   : ${RISQ_NUM_STRIPS:-<unset, 240>}"
   echo "git commit   : $(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || echo 'n/a')"
   echo "git branch   : $(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'n/a')"
   if [[ -n "$(git -C "$REPO_DIR" status --porcelain 2>/dev/null)" ]]; then
@@ -108,6 +112,8 @@ echo "run_sim.sh: running $MACRO_NAME -> outputs/$RUN_NAME"
 set +e
 apptainer exec -B "$REPO_DIR:/work" "$CONTAINER" bash -lc "
   source /etc/profile.d/geant4_g4cmp.sh 2>/dev/null
+  ${RISQ_SIO2_LATTICE:+export RISQ_SIO2_LATTICE='$RISQ_SIO2_LATTICE'}
+  ${RISQ_NUM_STRIPS:+export RISQ_NUM_STRIPS='$RISQ_NUM_STRIPS'}
   cd '/work/outputs/$RUN_NAME' || exit 1
   /work/build/RISQTutorial '/work/G4Macros/$(basename "$MACRO")'
 " > "$RUN_DIR/config/run.log" 2>&1

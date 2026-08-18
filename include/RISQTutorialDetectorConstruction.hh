@@ -22,6 +22,14 @@ class G4CMPElectrodeSensitivity;
 class RISQTutorialDetectorConstruction : public G4VUserDetectorConstruction
 {
 public:
+  // Push /g4cmp/filmAbsorption and /g4cmp/wireReflProb onto the LIVE surface
+  // properties table. Deliberately does NOT rebuild the geometry: SetupGeometry
+  // is not re-entrant (it re-registers lattices and re-news border surfaces on
+  // every call, which segfaults), and it does not need to be — G4CMP reads both
+  // values out of the table at each boundary crossing, so an in-place update
+  // takes effect immediately. Safe to call before the geometry exists (no-op).
+  static void ApplyCollectionParameters();
+
   RISQTutorialDetectorConstruction();
   virtual ~RISQTutorialDetectorConstruction();
 
@@ -48,6 +56,9 @@ private:
   G4CMPSurfaceProperty* fSiVacuumInterface;
   // Surface property for the oxide/microwire boundary (phonon absorption site)
   G4CMPSurfaceProperty* fSiO2WSiInterface;
+  // Static alias to the above, so the ConfigManager can reach the live table
+  // without a handle on the detector instance.
+  static G4CMPSurfaceProperty* fgWireSurface;
 
   // Sensitive detector
   G4CMPElectrodeSensitivity* fSuperconductorSensitivity;
