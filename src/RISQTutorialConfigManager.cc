@@ -15,6 +15,7 @@
 
 #include "RISQTutorialConfigManager.hh"
 #include "RISQTutorialConfigMessenger.hh"
+#include "RISQTutorialDetectorConstruction.hh"
 #include "G4RunManager.hh"
 #include <stdlib.h>
 
@@ -31,6 +32,13 @@ RISQTutorialConfigManager* RISQTutorialConfigManager::Instance() {
 RISQTutorialConfigManager::RISQTutorialConfigManager()
   : Hit_file(getenv("G4CMP_HIT_FILE")?getenv("G4CMP_HIT_FILE"):"RISQTutorial_hits.txt"),
     Primary_file("RISQTutorial_primary.txt"),
+    // Defaults reproduce the historical behaviour exactly: the wire reflects
+    // every phonon (reflProb 1.0) and the sensor absorbs none (filmAbsorption
+    // 0.0), so no phonon is ever collected until the user opts in.
+    filmAbsorption(getenv("RISQ_FILM_ABSORPTION")
+                   ? atof(getenv("RISQ_FILM_ABSORPTION")) : 0.0),
+    wireReflProb(getenv("RISQ_WIRE_REFLPROB")
+                 ? atof(getenv("RISQ_WIRE_REFLPROB")) : 1.0),
     messenger(new RISQTutorialConfigMessenger(this)) {;}
 
 RISQTutorialConfigManager::~RISQTutorialConfigManager() {
@@ -42,4 +50,12 @@ RISQTutorialConfigManager::~RISQTutorialConfigManager() {
 
 void RISQTutorialConfigManager::UpdateGeometry() {
   G4RunManager::GetRunManager()->ReinitializeGeometry(true);
+}
+
+
+// Push phonon-collection constants onto the live surface properties table,
+// without touching the geometry. See RISQTutorialDetectorConstruction.
+
+void RISQTutorialConfigManager::UpdateCollection() {
+  RISQTutorialDetectorConstruction::ApplyCollectionParameters();
 }

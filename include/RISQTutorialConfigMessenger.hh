@@ -18,6 +18,7 @@
 
 class RISQTutorialConfigManager;
 class G4UIcmdWithAString;
+class G4UIcmdWithADouble;
 class G4UIcommand;
 
 
@@ -31,6 +32,8 @@ public:
 private:
   RISQTutorialConfigManager* theManager;
   G4UIcmdWithAString* hitsCmd;
+  G4UIcmdWithADouble* filmAbsCmd;
+  G4UIcmdWithADouble* wireReflCmd;
 
 private:
   RISQTutorialConfigMessenger(const RISQTutorialConfigMessenger&);	// Copying is forbidden
