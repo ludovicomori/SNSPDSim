@@ -145,7 +145,43 @@ def _setup_xz(ax):
     _style_ax(ax)
 
 
-def _draw_tracks(arr: dict, t_cut: float, ax_xy, ax_xz):
+def _setup_xz_zoom(ax, half_um=1.5):
+    """Side view zoomed onto the oxide/wire stack, drawn AT TRUE SCALE.
+
+    The wide XZ panel spans 525 um of substrate and draws the 280 nm oxide 35x
+    thicker than life just to make it visible. Phonon steps, though, are plotted
+    at their real Z, so every oxide phonon collapses onto a sub-pixel line at
+    the bottom edge of that fake rectangle -- which is why oxide phonons look
+    absent in the animation even when they are ~24% of all phonon steps.
+    This panel fixes that by showing only the top few microns, unexaggerated.
+    """
+    half = half_um * 1e-3          # um -> mm
+    ax.set_facecolor(BG)
+    ax.add_patch(mpatches.Rectangle(
+        (-WORLD_XY, SIO2_BOT - half), 2*WORLD_XY, half,
+        color=SI_COL, zorder=0))
+    ax.add_patch(mpatches.Rectangle(
+        (-WORLD_XY, SIO2_BOT), 2*WORLD_XY, SIO2_TOP - SIO2_BOT,
+        color=SIO2_COL, zorder=0))
+    # The WSi wire: 3 nm on top of the oxide. Thinner than a pixel even here,
+    # so mark it with a line rather than a patch.
+    ax.axhline(SIO2_TOP, color="#ff5566", lw=1.4, zorder=3)
+    ax.text(WORLD_XY * 0.96, SIO2_TOP, " WSi wire (3 nm)", color="#ff8899",
+            fontsize=6, ha="right", va="bottom")
+    ax.text(WORLD_XY * 0.96, (SIO2_BOT + SIO2_TOP) / 2, "SiO₂ (280 nm)",
+            color="#cc9922", fontsize=6, ha="right", va="center")
+    ax.text(WORLD_XY * 0.96, SIO2_BOT - half * 0.55, "Si", color="#4488bb",
+            fontsize=7, ha="right", va="center", alpha=0.8)
+    ax.set_xlim(-WORLD_XY, WORLD_XY)
+    ax.set_ylim(SIO2_BOT - half, SIO2_TOP + half * 0.25)
+    ax.set_xlabel("X (mm)", color="white", fontsize=8)
+    ax.set_ylabel("Z (mm)", color="white", fontsize=8)
+    ax.set_title(f"Zoom (XZ) — top {half_um:.1f} µm, true scale",
+                 color="#99aacc", fontsize=8)
+    _style_ax(ax)
+
+
+def _draw_tracks(arr: dict, t_cut: float, ax_xy, ax_xz, ax_zoom=None):
     """Draw all steps with postT_ns <= t_cut. Returns legend info."""
     mask_t = arr["postT_ns"] <= t_cut
     legend = {}
@@ -171,6 +207,8 @@ def _draw_tracks(arr: dict, t_cut: float, ax_xy, ax_xz):
             add_lc(ax_xy, x0, y0, x1, y1)
         if ax_xz is not None:
             add_lc(ax_xz, x0, z0, x1, z1)
+        if ax_zoom is not None:
+            add_lc(ax_zoom, x0, z0, x1, z1)
 
         legend[name] = (color, alpha, int(m.sum()))
 
@@ -200,6 +238,22 @@ def render_frame(arr: dict, t_cut: float, event_id: int,
         _setup_xz(ax_xz)
         legend = _draw_tracks(arr, t_cut, ax_xy, ax_xz)
         _add_legend(ax_xz, legend)
+
+    elif view == "triple":
+        fig, (ax_xy, ax_xz, ax_zm) = plt.subplots(
+            1, 3, figsize=figsize, facecolor=BG,
+            gridspec_kw={"wspace": 0.34})
+        _setup_xy(ax_xy, xy_half)
+        _setup_xz(ax_xz)
+        _setup_xz_zoom(ax_zm)
+        legend = _draw_tracks(arr, t_cut, ax_xy, ax_xz, ax_zm)
+        _add_legend(ax_xz, legend)
+
+    elif view == "zoom":
+        fig, ax = plt.subplots(figsize=figsize, facecolor=BG)
+        _setup_xz_zoom(ax)
+        legend = _draw_tracks(arr, t_cut, None, None, ax)
+        _add_legend(ax, legend)
 
     elif view == "top":
         fig, ax = plt.subplots(figsize=figsize, facecolor=BG)
@@ -261,8 +315,9 @@ def main():
     ap.add_argument("--tmax",   type=float, default=None,
                     help="Max time in ns (default: auto from data)")
     ap.add_argument("--view",   default="both",
-                    choices=["top", "side", "both"],
-                    help="top=XY  side=XZ  both=side-by-side (default: both)")
+                    choices=["top", "side", "both", "zoom", "triple"],
+                    help="top=XY  side=XZ  both=XY+XZ  zoom=oxide stack at "
+                         "true scale  triple=XY+XZ+zoom (default: both)")
     ap.add_argument("--out",    default="phonons.gif",
                     help="Output file (.gif or .mp4, default: phonons.gif)")
     ap.add_argument("--no-desktop", action="store_true",
@@ -293,7 +348,7 @@ def main():
     print(f"  Time axis: {times[0]:.4f} – {times[-1]:.2f} ns  "
           f"({len(times)} frames)")
 
-    figsize = (13, 5.5) if args.view == "both" else (7, 6)
+    figsize = {"both": (13, 5.5), "triple": (18, 5.5)}.get(args.view, (7, 6))
 
     # ── Render frames ─────────────────────────────────────────────────────────
     print(f"  Rendering {len(times)} frames ({args.view} view) ...")
