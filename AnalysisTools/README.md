@@ -40,6 +40,17 @@ Two gaps in `nanow`, neither needed for the scripts that currently work: no `ffm
 | `edep_eV` | energy deposited in the step, eV |
 | `procID` | 1 = phononScattering, 2 = phononDownconversion, 3 = G4CMPPhononBoundary, 4 = Transportation, 5 = UserSpecialCut, 6 = TrackLimiter, 7 = PolycrystalElastic, 8 = scPairBreaking, 0 = EM processes of the charged shower |
 | `volID` | volume the step started in: 0 = world/other, 1 = Si substrate, 2 = SiO2 layer, 3 = WSi microwire |
+| `parentID` | Geant4 parent track ID. A phonon whose parent is another phonon is a downconversion/scattering **daughter**; otherwise it is a **primary** created off the charged shower. |
+| `weight` | statistical weight 1/f from `/g4cmp/producePhonons f`. Physical totals need `edep_eV * weight`. |
+
+`parentID` and `weight` were added 2026-08-19. Files written before that lack
+them, and no collection efficiency can be computed from those files —
+`phonon_arrival_time.py` detects this and says so.
+
+**Only primaries belong in an efficiency denominator.** Summing birth energy over
+every phonon track double-counts, because a daughter's energy came out of its
+parent's. On the reference run that is 225 primaries against 1976 daughters — an
+8.8x difference, so the mistake is not small.
 
 Two caveats on `procID`. IDs 3 and 5 come out empty in practice: at a geometric
 boundary it is Transportation that defines the step, so phonon reflections are
@@ -78,33 +89,49 @@ $PY AnalysisTools/phonon_radial_density_root.py \
 Useful flags: `--cx/--cy` (recentre), `--rmin/--rmax/--nr` (radial binning),
 `--tmin/--tmax/--nt` (time binning), `--log`/`--log_y`, `--show`.
 
-### `animate_phonons.py` — single-event GIF
-```bash
-$PY AnalysisTools/animate_phonons.py build/phonon_steps.root \
-    --event 0 --view XZ --frames 80 --fps 12 --out phonons.gif
-```
-`--view` is `XZ` or `YZ`; `--tmax` truncates the time axis.
-
-### `make_animation.py` — richer time-lapse (successor to the above)
+### `make_animation.py` — time-lapse GIF
 ```bash
 $PY AnalysisTools/make_animation.py build/phonon_steps.root \
-    --event 0 --view both --frames 80 --fps 15 --out phonons.gif --no-desktop
+    --event 0 --view triple --frames 80 --fps 15 --out phonons.gif --no-desktop
 ```
-`--view` is `top` (XY), `side` (XZ) or `both`. `--no-desktop` suppresses its attempt to copy
-the result to a Windows desktop. `.mp4` output would need `imageio[ffmpeg]`, absent from
-`nanow`.
+`--view` is `top` (XY), `side` (XZ), `both`, `zoom`, or `triple`.
 
-## 3. Scripts that do NOT run as-is
+**Use `triple` or `zoom` if you care about the oxide.** The wide XZ panel spans
+525 um of substrate and draws the 280 nm oxide ~35x thicker than life so it is
+visible at all — but the phonon steps are plotted at their *true* Z, so every
+oxide phonon lands on a sub-pixel line at the bottom edge of that exaggerated
+band. That is why oxide phonons look absent from `--view both` animations even
+on runs where they are ~24% of all phonon steps. The `zoom` panel redraws the
+top 1.5 um at true scale and they appear.
 
-`phonon_density_animation.py`, `phonon_density_animation_root.py`,
-`phonon_density_vs_time.py` and `phonon_radial_density.py` read a **`.txt`** step dump that
-the current `RunAction` no longer writes (ROOT only). They need either a re-enabled text dump
-or a port to `uproot` before they will run. `load_phonon_steps.py` is a file-staging helper,
-not a plotting script.
+Note the animation is cumulative: each frame shows every step up to `t`, so late
+frames of a busy run saturate. Use `--tmax` to stop earlier.
 
-Note the `_root` suffix is inconsistent between the two families: for the `density_animation`
-pair it means "PyROOT renderer" (both members read `.txt`), while for the `radial_density`
-pair it means "reads the `.root` file".
+`--no-desktop` suppresses its attempt to copy the result to a Windows desktop.
+`.mp4` output would need `imageio[ffmpeg]`, absent from `nanow`.
+
+### `phonon_arrival_time.py` — indirect-channel summary
+```bash
+$PY AnalysisTools/phonon_arrival_time.py --run outputs/<run_dir> --output phonon
+```
+Reads `RISQTutorial_hits.txt` and `phonon_steps.root` together. Prints the
+collection efficiency and arrival-time percentiles, writes
+`<prefix>_arrival.png` (per-mode histogram + cumulative curve).
+
+### `plot_geometry.py` — geometry figure
+```bash
+$PY AnalysisTools/plot_geometry.py --run outputs/<run_dir> --out geometry.png
+```
+Plan view, meander zoom, strip detail, and a broken-axis layer stack. Reads the
+run's `config/geometry.txt` so the figure matches the run; falls back to the
+compiled defaults without `--run`.
+
+## 3. Superseded scripts
+
+Six scripts that no longer run against the current output moved to `legacy/` on
+2026-08-19: `phonon_density_animation.py`, `phonon_density_animation_root.py`,
+`phonon_density_vs_time.py`, `phonon_radial_density.py`, `animate_phonons.py`
+and `load_phonon_steps.py`. See `legacy/README.md` for what blocks each one.
 
 ## 4. Getting a file that is actually worth plotting
 
@@ -114,3 +141,20 @@ disk holds 136 steps, all of type `e-`, all at `t = 0` — so every phonon plot 
 empty and the time axis is degenerate. Use something like `1e-4`
 (see `G4Macros/throwProton_cuts.mac`) to get a file with real phonon content, at the cost of
 runtime and file size.
+
+## 5. Runs are reproducible — which means repeating one proves nothing
+
+No seed is set anywhere in the C++ or in the macros, so Geant4 starts from its
+fixed default engine state every time. Two runs of the same macro at the same
+commit are **bit-identical**: verified 2026-08-19 by re-running
+`throwProton_cuts.mac` and comparing all 20 branches over 331,102 steps.
+
+Consequences worth internalising:
+
+* Re-running is a clean regression test — any difference is a code change.
+* Re-running gives **no** error bar. For spread across statistically independent
+  runs, use `scripts/run_sim.sh --seed N`.
+* Changing *any* setting that consumes random numbers — `filmAbsorption`
+  included — reshuffles the entire downstream cascade. Two configs differing
+  only in a collection knob can show quite different phonon counts without any
+  physics difference between them. Do not read those differences as an effect.
