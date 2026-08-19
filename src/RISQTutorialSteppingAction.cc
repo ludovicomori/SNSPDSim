@@ -170,6 +170,8 @@ void RISQTutorialSteppingAction::UserSteppingAction(const G4Step* step)
   am->FillNtupleDColumn(id, col++, edep);
   am->FillNtupleIColumn(id, col++, procID);
   am->FillNtupleIColumn(id, col++, volID);
+  am->FillNtupleIColumn(id, col++, step->GetTrack()->GetParentID());
+  am->FillNtupleDColumn(id, col++, step->GetTrack()->GetWeight());
   am->AddNtupleRow(id);
 
   // ── Time cut — kill track after threshold ──────────────────────────────────

@@ -88,6 +88,20 @@ void RISQTutorialRunAction::BeginOfRunAction(const G4Run*)
   // 0 = other/world, 1 = Si substrate, 2 = SiO2 layer, 3 = WSi microwire.
   am->CreateNtupleIColumn("volID");       // 19
 
+  // Track provenance and statistical weight. Both are needed to turn raw step
+  // counts into a physical collection efficiency:
+  //   parentID  distinguishes a PRIMARY phonon (created by the energy
+  //             partition off the charged shower) from a downconversion or
+  //             scattering DAUGHTER. Summing birth energy over all tracks
+  //             double-counts, because a daughter's energy is part of its
+  //             parent's — only primaries measure the energy handed to the
+  //             phonon system.
+  //   weight    is 1/f from /g4cmp/producePhonons downsampling. Each surviving
+  //             quantum stands for 1/f real ones and carries its true energy,
+  //             so physical totals need edep * weight, not edep.
+  am->CreateNtupleIColumn("parentID");    // 20
+  am->CreateNtupleDColumn("weight");      // 21
+
   am->FinishNtuple();
 
   G4cout << "### RunAction: phonon_steps.root opened" << G4endl;
