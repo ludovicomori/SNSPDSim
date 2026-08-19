@@ -186,12 +186,29 @@ Both knobs update the live properties table without rebuilding geometry, so they
 may be issued after `/run/initialize`. `run_sim.sh` records all of them in
 `config/provenance.txt`.
 
-## 8. Known gap
+## 8. Scoring absorption at the wire (closed 2026-08-18)
 
-Absorption at the wire currently goes **unrecorded**. `edep_eV` for phonons in
-the wire is 0.0000 eV even when absorption demonstrably occurs, because the
-electrode path does not deposit through `G4Step`, and
-`RISQTutorial_hits.txt` contains only its header — no sensitive detector is
-attached to the wire. Closing this is Phase 3 item 12 (wire-filtered
-`Hits`/`Event` output), and it is now the blocking item for the
-direct-vs-indirect measurement.
+This section previously recorded absorption at the wire as unrecorded. It is now
+scored, and the fix is worth keeping written down because the obvious approach
+fails silently.
+
+**Attaching the sensitive detector to the wire yields zero hits.** Geant4 invokes
+an SD for the volume the step *occurs in* — the pre-step volume. A phonon
+absorbed on the wire's face is still travelling in the oxide when it dies, so the
+wire never sees it. Measured: 409 of 2129 phonon tracks ended with pre-step
+volume SiO₂, and **zero** ended in the wire.
+
+The fix is to attach the SD to the *propagation media* — `log_Si` and, when the
+oxide lattice is enabled, `log_SiO2` — which is also what G4CMP's own phonon
+example does. That produces hits immediately.
+
+Verification that the hits are real: every one sits at `End Z = 0.262780 mm`
+exactly, the wire's bottom face.
+
+Also fixed at the same time: the hits writer emitted 15 space-separated fields
+under a 16-column comma-separated header, with `Volume Name` never written. It
+now writes 15 comma-separated fields under a matching header. `Volume Name` was
+dropped rather than guessed — `G4CMPElectrodeHit` carries no volume and
+`G4CMP::FillHit` does not set one.
+
+For what the resulting numbers do and do not mean, see `run-notes.md`.
