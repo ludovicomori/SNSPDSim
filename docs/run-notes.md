@@ -113,9 +113,12 @@ double-counts: a downconversion daughter's energy came out of its parent's. Only
 **primary** phonons — parent not itself a phonon — measure the energy handed to
 the phonon system. On the reference run, 225 primaries against 1976 daughters.
 
-And everything must be weighted. `/g4cmp/producePhonons 1e-4` keeps one quantum
-in 10⁴ and gives it weight 1/f; each carries its true energy, so physical totals
-need `edep * weight`.
+And everything must be weighted. Each generated quantum stands for 1/f real ones
+and carries its true energy, so physical totals need `edep * weight`. Note the
+effective f is **not** the value in the macro — see §7; it is set by the
+`minGenParticles` floor, and the observed weights (~10²–10⁴) reflect that, not
+the requested 10⁴. Read the weight from the file; never assume it from the
+macro.
 
 The `parentID` and `weight` branches were added to the step tree on 2026-08-19
 for exactly this. Files written earlier cannot support an efficiency
@@ -138,7 +141,9 @@ Reference run: `throwProton_collect_abs1.mac`, `RISQ_SIO2_LATTICE=1`,
 `wireReflProb 1.0`, default seed, one event.
 
 ```
-energy into the phonon system   27 462 eV   (225 primaries)
+energy into the phonon system   27 462 eV   (225 primaries — set by the
+                                             minGenParticles floor, not by
+                                             producePhonons; see section 7)
 absorbed at the wire             9 204 eV   (315 hits, weighted)
 ENERGY COLLECTION EFFICIENCY      33.5 %
 arrival  p50 13.3 ns   p90 270 ns
@@ -155,57 +160,100 @@ peak is oxide-born phonons a few hundred nm from the wire, the delayed
 population crossed the 525 µm substrate (~97 ns one way) and reflected. **The
 two channels separate in time**, which is a better discriminator than energy.
 
-## 7. Why the donor's downsampling was 10⁹× tighter
+## 7. `producePhonons` barely does anything — the floor is `minGenParticles`
 
-The donor macro `throwProton.mac` runs `producePhonons 1e-13`;
-`throwProton_batch.mac` shipped at `5e-12`. Ours run `1e-4` and finish in ~17 s.
-The natural assumption is that something we changed made `1e-4` affordable.
-**Measured, that assumption is wrong.**
+Direct answer to "would upstream at 1e-4 work": **yes**. Built commit `4fbcbc1`
+(last upstream commit) in a worktree and ran its own `throwProton_batch.mac`
+both at its shipped `5e-12` and at `1e-4`:
 
-Controlled test at `1e-4` on the current build:
+| upstream run | wall time | steps | phonon tracks |
+|---|---|---|---|
+| `producePhonons 5e-12` (as shipped) | 14.9 s | 201 887 | 6678 |
+| `producePhonons 1e-4` | 14.9 s | 207 494 | 6844 |
 
-| configuration | wall time |
-|---|---|
-| `verbose 0`, `storeTrajectory 0` (our setting) | 16.9 s |
-| `verbose 2`, `storeTrajectory 1` | 18.7 s (36 MB log) |
+Identical runtime. **A factor of 2x10⁷ in the sampling rate changed the output
+by 2.5 %.** Nothing about our changes "unlocked" `1e-4`, because the parameter
+was never the thing controlling the cost.
 
-Verbosity and trajectory storage cost about 10 %. They are not what stood
-between `1e-13` and `1e-4`, so the hypothesis that the verbosity flag was the
-blocker does not survive contact with a stopwatch.
+The same is true of the current build:
 
-The actual explanation is that **`throwProton.mac` is an interactive
-visualisation macro, not a production one.** It opens an OGL viewer, accumulates
-trajectories across events and colours them per particle type. At `1e-13` you
-get a handful of phonon tracks — exactly what makes a legible picture. At `1e-4`
-you would get an unreadable smear of ~2000 tracks. The tiny factor buys
-readability, not runtime.
+| our build | steps | primary phonons | weighted primary KE |
+|---|---|---|---|
+| `producePhonons 1e-4` | 37 251 | 225 | 27 462 eV |
+| `producePhonons 1e-8` | 37 202 | 230 | 27 462 eV |
 
-Confirmed by running that macro headless at `1e-4`: it aborts in the viewer,
+### Why
 
+`G4CMPEnergyPartition::GeneratePhonons` (`G4CMPEnergyPartition.cc:574-588`)
+applies a per-interaction floor:
+
+```cpp
+G4double scale = G4CMPConfigManager::GetGenPhonons();
+if (scale>0. && nPhononsTrue <= nParticlesMinimum) scale = 1.;
+...
+nPhononsGen = std::round(scale*nPhononsTrue);
+if (nPhononsGen<nParticlesMinimum && 0.<scale && scale<1.) {
+  nPhononsGen = (size_t)nParticlesMinimum;   // <-- the floor
+}
+scale = double(nPhononsGen)/nPhononsTrue;    // sampling recomputed to match
 ```
-G4OpenGLStoredX::CreateViewer: error flagged by negative view id
-```
 
-and writes no `phonon_steps.root` at all. It was never a batch macro.
+`nParticlesMinimum` is `G4CMPConfigManager::GetMinGenParticles()`, **default 10**
+(`G4CMPConfigManager.cc:120`), introduced by G4CMP-598 on 2026-04-28. So every
+energy deposit generates *at least* 10 primary phonons no matter what fraction
+you asked for. Our ~225 primaries are ~10 per interaction across ~22
+NIEL-depositing steps along the proton track — set by the floor, not by `1e-4`.
 
-So the answer to "how did we reduce the downsampling so dramatically" is that
-there was no barrier to remove. `throwProton_cuts.mac` is a *new, separate*
-batch macro (`6fa11b2`), and `1e-4` is simply the right value for a production
-run that nobody needs to look at directly.
+Proved by lifting the floor:
 
-Two changes elsewhere do matter for whether such a run is *meaningful*, as
-opposed to fast:
+| | steps | primaries | weighted primary KE |
+|---|---|---|---|
+| `G4CMP_MIN_GENPARTICLES` default (10) | 37 202 | 230 | 27 462 eV |
+| `G4CMP_MIN_GENPARTICLES=1` | 4 206 | **22** | 27 462 eV |
+
+Primaries drop 10x and step count 9x, exactly as the floor predicts.
+
+**The weights compensate correctly and energy is conserved in every case** —
+27 462 eV throughout, matching the NIEL deposit. So no physics result computed
+so far is affected. What *is* affected is how to think about statistics.
+
+### Consequences
+
+* **`/g4cmp/producePhonons` is not the statistics knob.** Below roughly 1e-2 it
+  is inert. Raising or lowering it will not change how many phonons you get.
+* **`minGenParticles` is the real knob**, and it is only settable through the
+  environment variable `G4CMP_MIN_GENPARTICLES`. The macro command
+  `/g4cmp/minParticles` is accepted but has **no effect**: `nParticlesMinimum`
+  is cached in the `G4CMPEnergyPartition` constructor, which runs during
+  `/run/initialize`, before any macro line after it. Verified — setting it to 1
+  by macro changed nothing, by env var changed everything.
+* For more statistics, raise `G4CMP_MIN_GENPARTICLES` or run more events. Do not
+  reach for `producePhonons`.
+* The donor's `1e-13` was therefore never "aggressive downsampling we relaxed".
+  It is a value the current G4CMP largely ignores. Whether it did something on
+  the G4CMP that shipped with Guillermo's original tree is untested — there is a
+  `G4CMP update` commit (`8e4cd52`) in the history, so the library moved at some
+  point.
+
+`throwProton.mac` is separately a *visualisation* macro — it opens an OGL viewer
+and aborts headless (`G4OpenGLStoredX::CreateViewer: error flagged by negative
+view id`), writing no ROOT file at all. It was never runnable in batch.
+
+For completeness, verbosity was also measured and is not a factor: `verbose 2` +
+`storeTrajectory 1` at 1e-4 costs 18.7 s against 16.9 s, about 10 % (and a 36 MB
+log).
+
+Two changes of ours do matter for whether a run is *meaningful*, as opposed to
+fast:
 
 * **A bounded time window** (`ebbd399`, `d5babee`). `kMaxGlobalTime` was 50 ns —
   less than one 97 ns substrate crossing — so phonons died before reaching the
-  far face and substrate→wire transport could not appear. Now 1 µs.
-* **Production cuts that actually bind** (`6fa11b2`). The shipped 100 µm cuts and
+  far face and substrate->wire transport could not appear. Now 1 us. Upstream
+  also had no effective step limit (`maxStep = sio2Thick * 1e6` = 280 mm), so
+  single phonon steps could jump hundreds of ns past the cut before it was
+  applied.
+* **Production cuts that actually bind** (`6fa11b2`). The shipped 100 um cuts and
   100 keV `MinEnergy` were debug placeholders, and the nm-scale cuts were
   silently clamped by Geant4's ~990 eV floor until `SetEnergyRange` was added.
   Note this makes *more* secondaries, not fewer: it made the shower correct, not
   cheap.
-
-One caveat on the timing numbers: they come from the current build, so they show
-that verbosity is cheap *now*. Proving it was also cheap on the donor code would
-need a rebuild at `01eceeb`. Given the visualisation explanation accounts for
-the donor value completely, that did not seem worth doing.

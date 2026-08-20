@@ -33,6 +33,11 @@
 
 # ── G4CMP downsampling (statistical weights — the main CPU knob) ──────────────
 #   1.0 = keep every quantum (slow);  f<1 = keep fraction f, each with weight 1/f.
+# NOTE: producePhonons is largely INERT below ~1e-2. G4CMP enforces a floor of
+#   G4CMP_MIN_GENPARTICLES (default 10) primary phonons per interaction, so 1e-4
+#   and 1e-8 give the same output. The real statistics knob is the env var
+#   G4CMP_MIN_GENPARTICLES; the /g4cmp/minParticles macro command is cached at
+#   /run/initialize and has no effect. See docs/run-notes.md section 7.
 /g4cmp/producePhonons 1e-4
 /g4cmp/produceCharges 1e-4
 /g4cmp/sampleLuke     1e-4
