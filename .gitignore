@@ -1,5 +1,6 @@
 # Build tree (CMake artifacts + the compiled binary/library)
 build/
+build-*/
 
 # Simulation results: bookkept per-run under outputs/ by scripts/run_sim.sh.
 # Results are data, not source — keep them out of git.
@@ -13,3 +14,7 @@ outputs/
 *.mp4
 RISQTutorial_hits.txt
 phonon_steps.txt
+
+# Python / Jupyter caches
+__pycache__/
+.ipynb_checkpoints/
