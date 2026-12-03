@@ -29,8 +29,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
+# NB matplotlib backend: do NOT call matplotlib.use() at import time. This
+# module is imported by AnalysisTools/scans.ipynb, and forcing "Agg" here
+# switches the whole Jupyter kernel to a non-interactive backend, so inline
+# plots silently stop rendering. main() sets it instead, and run_sim.sh already
+# exports MPLBACKEND=Agg for the batch path.
 import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.collections import LineCollection
@@ -302,6 +306,7 @@ def find_windows_desktop() -> Path | None:
 
 # ─────────────────────────────────────────────────────────────────────────────
 def main():
+    matplotlib.use("Agg", force=True)   # batch: no display
     ap = argparse.ArgumentParser(
         description="Animate G4CMP phonon_steps.root")
     ap.add_argument("root_file", nargs="?", default="phonon_steps.root",

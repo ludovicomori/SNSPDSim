@@ -26,8 +26,12 @@ import re
 import sys
 
 import numpy as np
+# NB matplotlib backend: do NOT call matplotlib.use() at import time. This
+# module is imported by AnalysisTools/scans.ipynb, and forcing "Agg" here
+# switches the whole Jupyter kernel to a non-interactive backend, so inline
+# plots silently stop rendering. main() sets it instead, and run_sim.sh already
+# exports MPLBACKEND=Agg for the batch path.
 import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 
@@ -180,6 +184,7 @@ def panel_stack(ax, g):
 
 
 def main():
+    matplotlib.use("Agg", force=True)   # batch: no display
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", help="run dir; reads config/geometry.txt from it")
