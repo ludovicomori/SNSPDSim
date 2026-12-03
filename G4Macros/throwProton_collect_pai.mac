@@ -1,0 +1,50 @@
+
+# ── PAI is set from the ENVIRONMENT, not from here ───────────────────────────
+#   RISQ_PAI=pai_photon RISQ_PAI_PARTICLES=proton
+#
+#   /g4cmp/paiMode cannot work from a macro in this app: RISQTutorial.cc:36
+#   runs Initialize() before the macro is executed at :48, and Geant4 activates
+#   PAI from inside G4EmPenelopePhysics::ConstructProcess(). The commands used
+#   to sit here and did nothing but print a RISQPAI002 warning.
+
+/run/initialize
+
+
+/tracking/verbose 0
+/tracking/storeTrajectory 0
+
+# ── G4CMP downsampling ───────────────────────────────────────────────────────
+# One macro serves both PAI arms: PAI comes from $RISQ_PAI, so the no-PAI arm is
+# this file run with RISQ_PAI=off, and the downsampling matches by construction.
+#
+# CHARGES ON IS NOMINAL since 2026-09-25. Before that this read
+#   produceCharges 0 / sampleLuke 1e-4   (every run up to and including
+#   20260925-205331_..._t4000_mgp3_onwire_scan, the last charges-off reference)
+# and the whole ionisation budget went straight to phonons. Charges on needs the
+# oxide lattice to declare bandgap, pairEnergy, valleyDir AND ivEnergy, or the
+# job segfaults on the first oxide-born electron (docs/state.md §3).
+#
+# produceCharges 1 -- EXACT pairs, weight 1. Downsampled pairs (1e-4) would give
+#   every recombination phonon a large weight and recreate the effective-N
+#   problem below.
+# sampleLuke 1e-3 -- at 1e-4 every Luke phonon carried weight 1e4 and 28% of the
+#   collected energy rested on an effective sample of 50 (docs/state.md §4).
+#   Full sampling (1) is not affordable at 120 GeV: ~1e8 Luke tracks per proton.
+#/g4cmp/producePhonons 1e-4
+/g4cmp/produceCharges 1
+/g4cmp/sampleLuke     1e-3
+
+# ── Phonon collection at the wire ────────────────────────────────────────────
+/g4cmp/wireReflProb   1.0
+/g4cmp/filmAbsorption 1.0
+
+# ── Beam ─────────────────────────────────────────────────────────────────────
+/gps/number 1
+/gps/particle proton
+/gps/pos/type Point
+/gps/pos/centre 0.0 0.0 0.5 mm
+/gps/direction 0 0 -1
+/gps/ene/type Mono
+/gps/energy 120 GeV
+
+/run/beamOn 5
