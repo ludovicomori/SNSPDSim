@@ -4,7 +4,7 @@
 \***********************************************************************/
 
 // Stepping action — fills ROOT ntuple with every step and kills tracks
-// whose post-step global time exceeds kMaxGlobalTime.
+// whose post-step global time exceeds fgMaxGlobalTime.
 
 #include "RISQTutorialSteppingAction.hh"
 #include "G4RootAnalysisManager.hh"
@@ -16,30 +16,52 @@
 #include "G4VPhysicalVolume.hh"
 #include "G4Run.hh"
 #include "globals.hh"
+#include <cstdlib>   // getenv, for $RISQ_NTUPLE_MODE
 
-// ── Kill threshold ────────────────────────────────────────────────────────────
-// Backstop time cut, applied to EVERY track in UserSteppingAction. It runs in
-// addition to the G4UserLimits/UserSpecialCut window set per layer in
-// RISQTutorialDetectorConstruction; whichever is tighter wins, so keep the two
-// in sync — this one silently masked the other while it sat at 50 ns.
+// ── Time cut ──────────────────────────────────────────────────────────────────
+// THE time cut for phonons: G4UserLimits/maxTrackTime does not work on them
+// (see RISQTutorialDetectorConstruction::ApplyTimeLimits). Set via
+// /g4cmp/maxTrackTime or $RISQ_MAX_TRACK_TIME_NS.
 //
-// Sizing it (the previous note here was wrong by 1000x: it read the transverse
-// sound speed as ~5 mm/ns, but 5400 m/s = 5.4 um/ns = 0.0054 mm/ns):
-//   one 525 um substrate crossing ~ 525/5.4    ~  97 ns
-//   50 ns   -> ~270 um, LESS THAN ONE crossing: phonons were killed before
-//              they could reach the far face even once, which truncated 98% of
-//              recorded steps and hid substrate->wire transport entirely
-//   1000 ns -> ~5.4 mm, ~10 crossings: ballistic arrival plus several boundary
-//              reflections, which is the regime we actually want to study
-static constexpr G4double kMaxGlobalTime = 1000.0 * CLHEP::ns;
+// Sizing: transverse sound speed in Si is 5.4 um/ns, so one 525 um crossing is
+// ~97 ns. 1 us gives ~10 crossings — ballistic arrival plus several boundary
+// reflections. (An earlier note here read 5400 m/s as ~5 mm/ns, 1000x too fast.)
+//
+// Fires only at the END of a step, and phonon steps run to ~2 us, so the cut
+// overshoots: measured median track end 1018.7 ns against a 1000 ns limit.
+G4double RISQTutorialSteppingAction::fgMaxGlobalTime = 1000.0 * CLHEP::ns;
+G4int    RISQTutorialSteppingAction::fgBounces = 0;
+
+// Read once, on first use. "full" restores the every-step behaviour; anything
+// else (including unset) gives the reduced birth/death schema.
+G4bool RISQTutorialSteppingAction::ReducedNtuple() {
+  static const G4bool reduced = []{
+    const char* m = std::getenv("RISQ_NTUPLE_MODE");
+    const G4bool full = (m && G4String(m) == "full");
+    G4cout << "### Ntuple mode: " << (full ? "FULL (every step)"
+                                           : "REDUCED (birth + death per track)")
+           << "   [$RISQ_NTUPLE_MODE]" << G4endl;
+    return !full;
+  }();
+  return reduced;
+}
+
+void RISQTutorialSteppingAction::SetMaxGlobalTime(G4double t) {
+  fgMaxGlobalTime = t;
+}
+
+G4double RISQTutorialSteppingAction::GetMaxGlobalTime() {
+  return fgMaxGlobalTime;
+}
 
 //....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
 
 RISQTutorialSteppingAction::RISQTutorialSteppingAction()
 {
+  // Deliberately does NOT print the time cut: this ctor runs before
+  // ApplyTimeLimits(), so it would report the default and contradict the
+  // authoritative "### Time cut:" line. One source of truth in geometry.txt.
   G4cout << "### SteppingAction: writing steps to ROOT ntuple" << G4endl;
-  G4cout << "### SteppingAction: killing tracks after "
-         << kMaxGlobalTime / CLHEP::ns << " ns" << G4endl;
 }
 
 RISQTutorialSteppingAction::~RISQTutorialSteppingAction() {;}
@@ -100,6 +122,7 @@ void RISQTutorialSteppingAction::UserSteppingAction(const G4Step* step)
     if      (vname == "SiLog")      volID = 1;
     else if (vname == "SiO2Log")    volID = 2;
     else if (vname == "WSiWireLog") volID = 3;
+    else if (vname == "SiO2CapLog") volID = 4;   // 40 nm cap over the wire
   }
 
   G4double preX  = pre->GetPosition().x()  / CLHEP::mm;
@@ -146,37 +169,82 @@ void RISQTutorialSteppingAction::UserSteppingAction(const G4Step* step)
     else if (proc.find("scPairBreaking")       != G4String::npos) procID = 8;
   }
 
-  // ── Fill ntuple row (columns 0–19 match RunAction schema) ─────────────────
+  // ── Time cut ──────────────────────────────────────────────────────────────
+  // Decided BEFORE the ntuple fill so the discarded energy and a distinguishing
+  // procID go into the row; the kill itself happens after, so the final step is
+  // still recorded. Before 2026-09-08 this was a bare SetTrackStatus and the
+  // track's remaining kinetic energy simply vanished, unrecorded anywhere.
+  const G4bool timeKill = (post->GetGlobalTime() >= fgMaxGlobalTime);
+  if (timeKill) {
+    edep  += postKE;   // book the KE this cut throws away
+    procID = 9;        // ... and make it findable
+  }
+
+  // ── Reduced-ntuple bookkeeping ────────────────────────────────────────────
+  // The analysis only ever consumes a track's FIRST step (birth energy and
+  // volume, for the denominator), its LAST step (procID and the energy the cut
+  // discarded), and how many boundaries it crossed. Everything between is
+  // ~50-100 rows per track that nothing reads: 15 GB for 5 PAI events.
+  //
+  // Boundary crossings are counted here rather than reconstructed downstream
+  // because in reduced mode the intermediate rows no longer exist. Counting on
+  // fGeomBoundary is also more honest than the old pre/post-Z heuristic, which
+  // could not distinguish a reflection from a transmission.
+  const G4bool isBirth = (step->GetTrack()->GetCurrentStepNumber() == 1);
+  if (isBirth) fgBounces = 0;
+  if (post->GetStepStatus() == fGeomBoundary) ++fgBounces;
+
+  // A track dies when Geant4 is about to stop it for good, or when the cut above
+  // is about to kill it (the SetTrackStatus call happens after this fill, so the
+  // status is still fAlive at this point).
+  //
+  // Test fStopAndKill specifically, NOT "!= fAlive": fStopButAlive and fSuspend
+  // are also not-alive but the track RESUMES afterwards, so a "!= fAlive" test
+  // emitted a spurious death row each time and the track then carried on.
+  // Measured on run A_slab10mm: 2,700 tracks got 3+ rows, one of them 653.
+  const G4TrackStatus st = step->GetTrack()->GetTrackStatus();
+  const G4bool isDeath =
+      timeKill || st == fStopAndKill || st == fKillTrackAndSecondaries;
+
+  if (ReducedNtuple() && !isBirth && !isDeath) return;
+
+  // ── Fill ntuple row ───────────────────────────────────────────────────────
+  // The order here MUST match RISQTutorialRunAction's CreateNtuple* calls, which
+  // are guarded by the same ReducedNtuple() flag. Keep the two in step.
   auto am = G4RootAnalysisManager::Instance();
   const G4int id = 0;
+  const G4bool reduced = ReducedNtuple();
   G4int col = 0;
-  am->FillNtupleIColumn(id, col++, runNo);
+  if (!reduced) am->FillNtupleIColumn(id, col++, runNo);
   am->FillNtupleIColumn(id, col++, eventNo);
   am->FillNtupleIColumn(id, col++, trackID);
   am->FillNtupleIColumn(id, col++, ptype);
-  am->FillNtupleDColumn(id, col++, preX);
-  am->FillNtupleDColumn(id, col++, preY);
-  am->FillNtupleDColumn(id, col++, preZ);
-  am->FillNtupleDColumn(id, col++, preE);
+  if (!reduced) {
+    am->FillNtupleDColumn(id, col++, preX);
+    am->FillNtupleDColumn(id, col++, preY);
+    am->FillNtupleDColumn(id, col++, preZ);
+    am->FillNtupleDColumn(id, col++, preE);
+  }
   am->FillNtupleDColumn(id, col++, preKE);
   am->FillNtupleDColumn(id, col++, preT);
-  am->FillNtupleDColumn(id, col++, postX);
-  am->FillNtupleDColumn(id, col++, postY);
-  am->FillNtupleDColumn(id, col++, postZ);
-  am->FillNtupleDColumn(id, col++, postE);
-  am->FillNtupleDColumn(id, col++, postKE);
+  if (!reduced) {
+    am->FillNtupleDColumn(id, col++, postX);
+    am->FillNtupleDColumn(id, col++, postY);
+    am->FillNtupleDColumn(id, col++, postZ);
+    am->FillNtupleDColumn(id, col++, postE);
+    am->FillNtupleDColumn(id, col++, postKE);
+  }
   am->FillNtupleDColumn(id, col++, postT);
-  am->FillNtupleDColumn(id, col++, stepLen);
+  if (!reduced) am->FillNtupleDColumn(id, col++, stepLen);
   am->FillNtupleDColumn(id, col++, edep);
   am->FillNtupleIColumn(id, col++, procID);
   am->FillNtupleIColumn(id, col++, volID);
   am->FillNtupleIColumn(id, col++, step->GetTrack()->GetParentID());
   am->FillNtupleDColumn(id, col++, step->GetTrack()->GetWeight());
+  // Boundary crossings so far on this track. Only meaningful on the death row,
+  // where it is the track's total; on the birth row it is 0 or 1.
+  am->FillNtupleIColumn(id, col++, fgBounces);
   am->AddNtupleRow(id);
 
-  // ── Time cut — kill track after threshold ──────────────────────────────────
-  // Checked AFTER filling so the final step is still recorded.
-  if (post->GetGlobalTime() >= kMaxGlobalTime) {
-    step->GetTrack()->SetTrackStatus(fStopAndKill);
-  }
+  if (timeKill) step->GetTrack()->SetTrackStatus(fStopAndKill);
 }

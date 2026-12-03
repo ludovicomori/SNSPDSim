@@ -62,14 +62,6 @@ void RISQTutorialSensitivity::EndOfEvent(G4HCofThisEvent* HCE) {
       
     
   // Do hit output writing to file.
-  //
-  // FIXED: this used to emit 15 SPACE-separated fields under a 16-column
-  // COMMA-separated header, so the file was neither valid CSV nor aligned with
-  // its own header, and the trailing "Volume Name" column was never written.
-  // The volume is not recoverable here — G4CMPElectrodeHit carries no volume
-  // and G4CMP::FillHit does not set one — so that column has been dropped from
-  // the header rather than filled with a guess. The SD is attached to the
-  // microwire only, so every row in this file is by construction a wire hit.
   if (hitOutput.good()) {
     for (G4CMPElectrodeHit* hit : *hitVec) {
       hitOutput << runMan->GetCurrentRun()->GetRunID() << ','

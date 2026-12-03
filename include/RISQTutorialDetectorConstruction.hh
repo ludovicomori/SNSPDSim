@@ -18,6 +18,7 @@ class G4Material;
 class G4VPhysicalVolume;
 class G4CMPSurfaceProperty;
 class G4CMPElectrodeSensitivity;
+class G4UserLimits;
 
 class RISQTutorialDetectorConstruction : public G4VUserDetectorConstruction
 {
@@ -29,6 +30,10 @@ public:
   // values out of the table at each boundary crossing, so an in-place update
   // takes effect immediately. Safe to call before the geometry exists (no-op).
   static void ApplyCollectionParameters();
+
+  // Push /g4cmp/maxTrackTime onto the live G4UserLimits objects AND onto the
+  // stepping action's cut. The latter is the one that does the work on phonons.
+  static void ApplyTimeLimits();
 
   RISQTutorialDetectorConstruction();
   virtual ~RISQTutorialDetectorConstruction();
@@ -59,6 +64,13 @@ private:
   // Static alias to the above, so the ConfigManager can reach the live table
   // without a handle on the detector instance.
   static G4CMPSurfaceProperty* fgWireSurface;
+
+  // Live G4UserLimits objects, kept so /g4cmp/maxTrackTime can mutate the
+  // time window in place (see ApplyTimeLimits). Same pattern as fgWireSurface.
+  static G4UserLimits* fgLimitsSi;
+  static G4UserLimits* fgLimitsSiO2;
+  static G4UserLimits* fgLimitsWire;
+  static G4UserLimits* fgLimitsCap;    // nullptr when the cap is compiled out
 
   // Sensitive detector
   G4CMPElectrodeSensitivity* fSuperconductorSensitivity;

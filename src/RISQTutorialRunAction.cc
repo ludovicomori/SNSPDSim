@@ -12,6 +12,7 @@
 // ROOT buffer crash (vector::reserve) on the first AddNtupleRow call.
 
 #include "RISQTutorialRunAction.hh"
+#include "RISQTutorialSteppingAction.hh"   // ReducedNtuple() -- schema selector
 #include "G4RootAnalysisManager.hh"
 #include "G4Run.hh"
 #include "globals.hh"
@@ -48,39 +49,63 @@ void RISQTutorialRunAction::BeginOfRunAction(const G4Run*)
   //   16=mu+  17=mu-  99=other
   //
   // procID encoding:
-  //   1=phononScattering  2=phononDownconversion  3=phononReflection
-  //   4=Transportation    5=UserMaxTime           0=other
+  //   1=phononScattering  2=phononDownconversion  3=PhononBoundary
+  //   4=Transportation    5=UserSpecialCut        6=TrackLimiter
+  //   7=PolycrystalElastic 8=scPairBreaking       0=other
+  //   9=TIME CUT: track killed by the stepping action's time limit. Its edep_eV
+  //     INCLUDES the remaining kinetic energy, which the cut throws away — so
+  //     summing edep over procID 9 gives the energy lost to the time window.
+  //   NB 3 and 5 are near-empty in practice: reflections are attributed to
+  //     Transportation, and UserSpecialCut barely fires on phonons.
 
-  am->CreateNtuple("Steps", "Phonon and primary step data");
+  // ── Schema depends on $RISQ_NTUPLE_MODE ───────────────────────────────────
+  // Measured on a 4.26 GB full-mode file: the nine geometry branches (preX/Y/Z,
+  // postX/Y/Z, stepLen and the two total-energy columns) carry 77% of the bytes,
+  // because high-entropy doubles barely compress -- 7.4 bytes/row against 1.2-1.6
+  // for the ID and energy columns, which repeat. The efficiency/arrival analysis
+  // never reads any of them; they exist for the density plots and the animation,
+  // and BOTH of those already require full mode. So reduced mode does not write
+  // them at all. The columns it does write keep their names and relative order,
+  // so every reader that asks for them by name works unchanged.
+  const G4bool reduced = RISQTutorialSteppingAction::ReducedNtuple();
+
+  am->CreateNtuple("Steps", reduced ? "Per-track birth/death rows"
+                                    : "Phonon and primary step data");
 
   // Integer columns
-  am->CreateNtupleIColumn("run");         // 0
-  am->CreateNtupleIColumn("event");       // 1
-  am->CreateNtupleIColumn("trackID");     // 2
-  am->CreateNtupleIColumn("ptype");       // 3
+  if (!reduced) am->CreateNtupleIColumn("run");   // full mode only: always 0 here
+  am->CreateNtupleIColumn("event");
+  am->CreateNtupleIColumn("trackID");
+  am->CreateNtupleIColumn("ptype");
 
-  // Pre-step point
-  am->CreateNtupleDColumn("preX_mm");     // 4
-  am->CreateNtupleDColumn("preY_mm");     // 5
-  am->CreateNtupleDColumn("preZ_mm");     // 6
-  am->CreateNtupleDColumn("preE_eV");     // 7
-  am->CreateNtupleDColumn("preKE_eV");    // 8
-  am->CreateNtupleDColumn("preT_ns");     // 9
+  // Pre-step point. Only the birth time and birth kinetic energy survive in
+  // reduced mode -- the position is what the density plots want.
+  if (!reduced) {
+    am->CreateNtupleDColumn("preX_mm");
+    am->CreateNtupleDColumn("preY_mm");
+    am->CreateNtupleDColumn("preZ_mm");
+    am->CreateNtupleDColumn("preE_eV");
+  }
+  am->CreateNtupleDColumn("preKE_eV");
+  am->CreateNtupleDColumn("preT_ns");
 
-  // Post-step point
-  am->CreateNtupleDColumn("postX_mm");    // 10
-  am->CreateNtupleDColumn("postY_mm");    // 11
-  am->CreateNtupleDColumn("postZ_mm");    // 12
-  am->CreateNtupleDColumn("postE_eV");    // 13
-  am->CreateNtupleDColumn("postKE_eV");   // 14
-  am->CreateNtupleDColumn("postT_ns");    // 15
+  // Post-step point. postT_ns stays: on a death row it is when the track ended,
+  // which is the diagnostic behind the "track end time" percentiles.
+  if (!reduced) {
+    am->CreateNtupleDColumn("postX_mm");
+    am->CreateNtupleDColumn("postY_mm");
+    am->CreateNtupleDColumn("postZ_mm");
+    am->CreateNtupleDColumn("postE_eV");
+    am->CreateNtupleDColumn("postKE_eV");
+  }
+  am->CreateNtupleDColumn("postT_ns");
 
   // Step quantities
-  am->CreateNtupleDColumn("stepLen_mm");  // 16
-  am->CreateNtupleDColumn("edep_eV");     // 17
+  if (!reduced) am->CreateNtupleDColumn("stepLen_mm");
+  am->CreateNtupleDColumn("edep_eV");
 
   // Process identifier
-  am->CreateNtupleIColumn("procID");      // 18
+  am->CreateNtupleIColumn("procID");
 
   // Volume the step started in. Without this, in-wire deposition can only be
   // guessed from a Z cut, which cannot separate the 3 nm wire from the oxide
@@ -101,6 +126,14 @@ void RISQTutorialRunAction::BeginOfRunAction(const G4Run*)
   //             so physical totals need edep * weight, not edep.
   am->CreateNtupleIColumn("parentID");    // 20
   am->CreateNtupleDColumn("weight");      // 21
+  //   nBounces  counts fGeomBoundary crossings on this track so far. It is only
+  //             meaningful on a track's LAST row, where it is the total. It
+  //             exists because the reduced ntuple mode (the default; see
+  //             $RISQ_NTUPLE_MODE) drops the intermediate steps that the old
+  //             pre/post-Z heuristic used to count, and counting on the step
+  //             status is anyway more honest -- that heuristic could not tell a
+  //             reflection from a transmission.
+  am->CreateNtupleIColumn("nBounces");    // 22
 
   am->FinishNtuple();
 

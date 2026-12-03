@@ -16,6 +16,36 @@
 #include <cstdlib>
 #include <cmath>
 
+//----------------------------------------------------------------
+// REGION LAYOUT SWITCH  [added 2026-09-01]
+//
+//   0 = ONE region, "StackRegion", holding Si + SiO2 + WSi   (default)
+//   1 = the original three: SubstrateRegion / SiO2Region / WireRegion
+//
+// Flip this single number to revert; both code paths are kept side by side
+// under #if RISQ_SPLIT_REGIONS in RISQTutorialDetectorConstruction.cc
+// (SetupGeometry) and RISQTutorialPhysicsList.cc (SetCuts + ConstructProcess).
+// This mirrors the #if 0 idiom already used for the meander geometry.
+//
+// WHY ONE REGION IS THE DEFAULT. PAI is registered per region, and applying it
+// to several regions at once is the configuration we have least confidence in
+// (NanoW appears to do it, but its second AddPAIModel call names a region that
+// construction.cc never creates, so its PAI has only ever run on ONE region —
+// one that holds the wire AND the substrate AND the oxide). One region means
+// one AddPAIModel call and removes that exposure entirely.
+//
+// AND IT COSTS NOTHING. The only thing separate regions bought us was a
+// separate production cut on the oxide, and that cut is inert: measured in
+// outputs/20260901-164914_throwProton_collect_abs1_nominal/config/run.log,
+// every couple (G4_AIR 10 nm, G4_Si 10 nm, SiO2 5 nm, WSi 10 nm) converts to
+// the SAME 50 eV threshold for gamma/e-/e+, because the EM emMin floor set in
+// RISQTutorialPhysicsList::ConstructProcess dominates the range cut. Only the
+// sub-eV proton threshold differs (500 meV vs 1 eV), which is meaningless.
+//
+// Flip to 1 if you ever need a per-layer cut COARSE enough to escape that
+// 50 eV clamp — that is the one capability a single region gives up.
+#define RISQ_SPLIT_REGIONS 0
+
 namespace RISQTutorialDetectorParameters
 {
   //----------------------------------------------------------------
