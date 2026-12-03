@@ -1,7 +1,111 @@
-# Amorphous SiO2
-# Caitlyn Stone-Whitehead, Colorado School of Mines
+# Amorphous (fused) SiO2 — the oxide the simulation actually uses
+#
+# This is the thermal oxide of the SMSPD stack: a glass, not a crystal. The
+# name of THIS DIRECTORY is the lattice name G4CMP looks up, and
+# DetectorConstruction.cc asks for "SiO2_amorph", so the directory name, the
+# file contents and the physics finally agree. (Until 2026-09-11 the working
+# config lived in CrystalMapsVariants/silica/SiO2_alpha/ and was deliberately
+# misnamed "alpha" so it would shadow the container's alpha-quartz entry
+# without a code change. That hack is gone.)
+#
+# WHAT WAS WRONG WITH THE PREVIOUS VERSION OF THIS FILE
+# -----------------------------------------------------
+# It declared vsound/vtrans but NO stiffness tensor. G4CMP never reads
+# vsound/vtrans for phonon propagation: group velocity comes only from the
+# Christoffel solve, which needs C_ijkl and the density. With no stiffness,
+# G4LatticeLogical::fHasElasticity stays false, FillMaps() early-returns, and
+# every phonon gets group velocity (0,0,0) — silently, with zero hits and a
+# runaway multi-GB step file. The stiffness block below is the fix.
+#
+# DERIVATION OF THE STIFFNESS VALUES
+# ----------------------------------
+# G4CMP takes density from the Geant4 material, not from this file — there is
+# no density keyword in the parser (G4LatticeManager.cc:128 does
+# newLat->SetDensity(Mat->GetDensity())). The volume uses G4_SILICON_DIOXIDE,
+# whose NIST density is 2.32 g/cm3 (G4NistMaterialBuilder.cc:1658). So the
+# tensor below is chosen to reproduce the fused-silica sound speeds AT THAT
+# DENSITY, isolating the elastic-tensor variable from the density variable:
+#
+#   rho = 2320 kg/m3
+#   C11 = rho * vL^2 = 2320 * 5970^2 = 82.687 GPa
+#   C44 = rho * vT^2 = 2320 * 3760^2 = 32.799 GPa
+#   C12 = C11 - 2*C44                = 17.089 GPa
+#
+# Only C11 and C12 are declared: for the "amorphous" group G4CMP recomputes
+# C44 = 0.5*(C11 - C12) itself (G4CMPCrystalGroup.cc:84), and the dump routine
+# for this group prints exactly those two constants (G4LatticeLogical.cc:1074).
+#
+# NOTE: 0.5*(C11 - C12) = C44 is NOT a validation of these numbers. It is an
+# identity — 0.5*(2*C44) = C44 — that holds for any vL, vT pair. The real check
+# is the implied moduli: K = 38.95 GPa, E = 76.83 GPa, Poisson nu = 0.1713.
+# Poisson's ratio is density-independent and matches the literature ~0.17 for
+# fused silica, which confirms the 5970/3760 pair is genuinely silica (quartz
+# is 5780/3340). See docs/sio2-modelling-decisions.md §5.
+#
+# NOTE: real fused silica is 2.20 g/cm3, not 2.32. Using the true density
+# would instead give C11 = 78.41, C12 = 16.20 GPa (and K = 36.94, E = 72.86,
+# both bang on the literature values). That is a separate change (it needs a
+# custom G4Material) and is deliberately NOT made here — see docs/TODO.md A7.
+#
+# CAVEAT (docs §6): isotropy is exact for a glass by symmetry, but G4CMP's
+# Christoffel solve assumes propagating plane waves, and in v-SiO2 the
+# Ioffe-Regel crossover near 1 THz means modes above it are diffusons with no
+# group velocity. The Debye 4.2 THz below puts most primaries above that.
+#
+# THE std::bad_alloc, AND WHY bandgap/pairEnergy ARE NOW DECLARED (2026-09-17)
+# ---------------------------------------------------------------------------
+# This config used to declare phonon parameters ONLY. That is what caused the
+# "oxide lattice + charges = std::bad_alloc" landmine, and the mechanism is a
+# missing keyword, not anything deep:
+#
+# Line numbers are for g4cmp-V10-03-00 (/opt/G4CMP-src in the container), the
+# source that built the /opt/G4CMP-new library our binary links:
+#
+#   G4LatticeLogical.cc:88   fBandGap(0.), fPairEnergy(0.)   <- zero by default
+#   G4CMPEnergyPartition.cc:480   eBand = 1.01*GetBandGapEnergy()      -> 0
+#   G4CMPEnergyPartition.cc:484   if (energy < eBand) return;          -> never
+#   G4CMPEnergyPartition.cc:227   Ntrue = eTrue/GetPairProductionEnergy()
+#                                                          -> divide by 0
+#   G4CMPEnergyPartition.cc:491   nPairsTrue = ...  <- nPairsTrue is size_t
+#                                 (.hh:171): non-finite -> size_t is UNDEFINED
+#   G4CMPEnergyPartition.cc:504   nPairsGen = round(scale*nPairsTrue)
+#   G4CMPEnergyPartition.cc:514   particles.reserve(... + nPairsGen)
+#
+# With /g4cmp/produceCharges 0 the scale is 0, so nPairsGen = 0 whatever garbage
+# :491 produced, and the safe branch at :524-525 runs. With charges on, the
+# crash is consistent with the garbage being huge and :514 throwing (inferred,
+# not reproduced on this build). Upstream fixed the same bug independently:
+# G4CMP-601, commit f3b0522, in g4cmp-V10-04-01.
+#
+# Declaring the two keywords makes the arithmetic finite and removes the crash.
+# It is NOT a physics change for our runs: at produceCharges 0 the scale>0 guard
+# still forces nPairsGen = 0 and the same else branch runs, so the full charge
+# budget still flows into GeneratePhonons (docs/sio2-modelling-decisions.md §10).
+# Verified empirically 2026-09-17: fixed-seed run before and after this edit
+# produced a byte-identical RISQTutorial_hits.txt.
+#
+# Values taken from the orphaned CrystalMaps/SiO2/config.txt block headed
+# "CHARGE CARRIER SUPPRESSION LAYER (Added to prevent std::bad_alloc)", whose
+# author had found the same fix empirically without recording why it worked.
+# bandgap 9.0 eV is the a-SiO2 optical gap; pairEnergy 17.0 eV is a plausible
+# W-value that still wants a literature check (docs/sio2-modelling-decisions.md
+# "The forgotten config"). They are NOT a licence to enable charges as physics:
+# we apply no electric field, so G4CMP's drift/Luke machinery would produce only
+# trapped charge sitting where it was created. produceCharges 0 remains nominal.
+#   ^ SUPERSEDED 2026-09-25 -- kept as the reasoning of the time. The "trapped
+#   charge" expectation was wrong: with no field, carriers still fly
+#   ballistically (~10 um/ns), shed Luke phonons, and recombine at the first
+#   surface, and ~99.99% of wire hits turned out to descend from a carrier.
+#   Charges on (produceCharges 1) is now nominal; see docs/state.md.
+#
+# Everything below the stiffness block is the stock SiO2_amorph config
+# (Caitlyn Stone-Whitehead, Colorado School of Mines), unchanged apart from the
+# bandgap/pairEnergy pair noted above.
+
 # Crystal parameters
 amorphous
+stiffness 1 1 82.687 GPa
+stiffness 1 2 17.089 GPa
 # Phonon parameters
 # S. Tamura, Phys. Rev. B 31, 2574 (1985)
 dyn 54.18 -13.14 16.10 31.20 GPa
@@ -12,6 +116,63 @@ decayTT 0.54
 LDOS 0.10001
 STDOS 0.53333
 FTDOS 0.36666
-Debye 4.2 THz           
+Debye 4.2 THz
 vsound 5970 m/s    # Longitudinal sound speed
 vtrans 3760 m/s    # Transverse sound speed
+# ── CHARGE PARAMETERS — PLACEHOLDERS, NOT MEASURED PHYSICS (2026-09-22) ──────
+# Copied verbatim from the orphaned CrystalMaps/SiO2/config.txt block headed
+# "CHARGE CARRIER SUPPRESSION LAYER", assessed in docs/sio2-modelling-decisions
+# .md ("The forgotten config"): bandgap and epsilon are right, pairEnergy is
+# plausible and wants a literature check, fanoFactor is essentially a guess, and
+# the masses and l0 values are deliberate "make the carriers immobile" hacks.
+# valleyDir is a meaningless formality in a glass.
+#
+# WHY THEY ARE HERE. Two landmines, in sequence:
+#   1. no bandgap/pairEnergy -> divide by zero in GenerateCharges -> bad_alloc
+#      (fixed 2026-09-17, see the header block above);
+#   2. no valleyDir -> the oxide lattice has ZERO valleys, so constructing a
+#      drift electron there aborts the event:
+#        G4Exception DrfitTrackInfo001, "valley index parameter is out of
+#        bounds for the given lattice", G4CMPDriftTrackInfo constructor.
+#      Measured 2026-09-22: with produceCharges != 0 this fires on the first
+#      oxide step that deposits more than 1.01*bandgap = 9.09 eV, i.e. carriers
+#      ARE created inside the oxide -- they do not have to migrate into it.
+#
+# g4cmp-V10-04-01 (G4CMP-628) makes "valleyDir 0 0 0" mean a single identity
+# valley and validates charge parameters (G4CMP-633); on that version this whole
+# block could be reduced. We run V10-03-00, which has neither.
+#
+# These values are REQUIRED ONLY when produceCharges != 0. At produceCharges 0,
+# GenerateCharges returns with nPairsGen = 0 and the full budget goes to
+# phonons, so none of them can change a phonon result.
+bandgap    9.0 eV       # a-SiO2 optical gap — sound
+pairEnergy 17.0 eV      # plausible W-value — wants a literature check
+fanoFactor 0.15         # a guess
+epsilon    3.9          # static dielectric constant of a-SiO2 — sound
+l0_e 1e-9 m             # hack: trap carriers within a nanometre
+l0_h 1e-9 m             # hack
+hmass 10.0              # hack: inflate effective mass to kill mobility
+emass 10.0 10.0 10.0    # hack
+valleyDir 1 0 0         # formality: a glass has no valleys
+
+# ── LANDMINE 3, FIXED 2026-09-25: ivEnergy is mandatory once bandgap exists ──
+# G4CMPIVRateQuadratic::Threshold (and ...Linear, identically) dereference
+#   *std::min_element(theLattice->GetIVEnergy().begin(), ...end())
+# with no empty-vector guard (G4CMPIVRateQuadratic.cc:75-80, g4cmp-V10-03-00).
+# fIVEnergy defaults to an EMPTY vector, so without this keyword the first
+# drift electron born in the oxide segfaults the job (exit 139) -- silently,
+# no G4Exception, no error text.
+#
+# It only became reachable when `bandgap` was declared above: G4CMPVProcess.cc
+# :225-237 uses a nonzero band gap as its proxy for "this lattice has the full
+# charge-transport parameter set" and otherwise returns DBL_MAX without ever
+# querying the rate. Fixing landmine 1 is what exposed this one.
+#
+# 1e3 eV is far above any carrier here (pairEnergy is 17 eV), so Rate() is
+# identically 0 at G4CMPIVRateQuadratic.cc:40: no intervalley scattering, which
+# is correct for a glass. Validated 2026-09-23 on a scratch copy of this tree:
+# the 10-seed scan went from 4/10 to 10/10 with oxide carriers still created.
+#
+# DROP THIS AFTER UPGRADING G4CMP: g4cmp-V10-04-01 carries G4CMP-636 (guards
+# the empty list) and G4CMP-628 (Rate=0 for a single valley).
+ivEnergy 1e3 eV
