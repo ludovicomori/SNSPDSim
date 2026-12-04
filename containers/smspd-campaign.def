@@ -1,0 +1,146 @@
+# smspd-campaign.def: THIN campaign image = smspd-env.sif + both repos at one git tag, RISQTutorial built.
+#
+# Do not run `apptainer build` on this file by hand: use make-campaign.sh (README.md, "Campaign image").
+# That script exports the two repos with `git archive <tag>` into build-ctx/ (works for private repos,
+# no credentials in the image) and passes the commit hashes and the env image's sha256 as build args.
+# %post checks that the commit embedded in each tar (git get-tar-commit-id) equals the passed hash.
+#
+#   apptainer build --fakeroot \
+#     --build-arg ENV_SIF=smspd-env.sif --build-arg ENV_SHA256=<sha256 of smspd-env.sif> \
+#     --build-arg TAG=campaign-v1 --build-arg RISQ_COMMIT=<40 hex> --build-arg TDGL_COMMIT=<40 hex> \
+#     smspd-campaign-v1.sif smspd-campaign.def
+#
+# Variant if the GitHub repos are public: drop %files and, in %post, replace the tar loop by
+#   git clone --depth 1 --branch {{ TAG }} https://github.com/<owner>/SNSPDSim.git   /opt/RISQTutorial
+#   git clone --depth 1 --branch {{ TAG }} https://github.com/<owner>/Tmod_pyTDGL.git /opt/Tmod_pyTDGL
+# then compare `git -C ... rev-parse HEAD` with the passed hashes the same way (keeps .git, ~MBs).
+
+Bootstrap: localimage
+From: {{ ENV_SIF }}
+
+%arguments
+    ENV_SIF=smspd-env.sif
+    ENV_SHA256=unset
+    TAG=campaign-v1
+    RISQ_COMMIT=unset
+    TDGL_COMMIT=unset
+    NPROC=8
+
+%files
+    build-ctx/RISQTutorial.tar /opt/ctx/RISQTutorial.tar
+    build-ctx/Tmod_pyTDGL.tar  /opt/ctx/Tmod_pyTDGL.tar
+
+%labels
+    org.opencontainers.image.title smspd-campaign
+    smspd.campaign.tag             {{ TAG }}
+    smspd.risqtutorial.commit      {{ RISQ_COMMIT }}
+    smspd.tmodtdgl.commit          {{ TDGL_COMMIT }}
+    smspd.env.image.sha256         {{ ENV_SHA256 }}
+    smspd.risqtutorial.binary      /opt/RISQTutorial/build/RISQTutorial
+
+%environment
+    export RISQ_REPO=/opt/RISQTutorial
+    export TMOD_REPO=/opt/Tmod_pyTDGL
+    export RISQ_BINARY=/opt/RISQTutorial/build/RISQTutorial
+
+%post
+    set -euo pipefail
+
+    # ---- the two repos, from git-archive tars; refuse a tar that is not the declared commit -----
+    check_and_extract() {   # <name> <expected commit>
+        local name=$1 want=$2 got
+        got=$(git get-tar-commit-id < /opt/ctx/$name.tar)
+        if [ "$got" != "$want" ]; then
+            echo "FATAL: /opt/ctx/$name.tar is commit '$got', build arg says '$want'" >&2; exit 1
+        fi
+        tar -C /opt -xf /opt/ctx/$name.tar          # git archive --prefix=$name/  ->  /opt/$name
+        test -d /opt/$name
+    }
+    check_and_extract RISQTutorial {{ RISQ_COMMIT }}
+    check_and_extract Tmod_pyTDGL  {{ TDGL_COMMIT }}
+    rm -rf /opt/ctx
+
+    # ---- build RISQTutorial into /opt/RISQTutorial/build ----------------------------------------
+    # Release on purpose: the existing build-merged/ and build-4p7/ caches have an EMPTY
+    # CMAKE_BUILD_TYPE, i.e. they were compiled with no -O flag at all (flags.make: "-pthread -fPIC
+    # -std=gnu++17"). Expect faster runs and non-bit-identical results vs the old image anyway.
+    . /etc/profile.d/geant4_g4cmp.sh
+    cmake -S /opt/RISQTutorial -B /opt/RISQTutorial/build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DGeant4_DIR=/opt/geant4-11.2.2/lib/cmake/Geant4 \
+        -DG4CMP_DIR=/opt/G4CMP-V10-07-01/cmake
+    cmake --build /opt/RISQTutorial/build -j {{ NPROC }}
+    grep -q '^G4CMP_LIBRARY:FILEPATH=/opt/G4CMP-V10-07-01/lib/libG4cmp.so' /opt/RISQTutorial/build/CMakeCache.txt
+    # Keep only what is needed to run (binary, its library, the cache as a record).
+    find /opt/RISQTutorial/build -mindepth 1 -maxdepth 1 \
+        ! -name RISQTutorial ! -name 'libg4cmpRISQTutorial.so' ! -name CMakeCache.txt -exec rm -rf {} +
+
+    # The binary must load the image's G4CMP (the old image's RUNPATH/LD_LIBRARY_PATH trap, guide B2).
+    ldd /opt/RISQTutorial/build/RISQTutorial | grep -q '/opt/G4CMP-V10-07-01/lib/libG4cmp.so'
+    ldd /opt/RISQTutorial/build/RISQTutorial | grep -q '/opt/geant4-11.2.2/lib/'
+
+    # In this image the repo's own lattice tree is the default (run_sim.sh still re-exports its own).
+    echo 'export G4LATTICEDATA=/opt/RISQTutorial/CrystalMaps' >> /etc/profile.d/geant4_g4cmp.sh
+
+    # ---- provenance --------------------------------------------------------------------------------
+    {
+        echo "image            : smspd-campaign {{ TAG }}"
+        echo "built            : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "env image        : {{ ENV_SIF }}"
+        echo "env image sha256 : {{ ENV_SHA256 }}"
+        echo "RISQTutorial     : {{ RISQ_COMMIT }}  (tag {{ TAG }}, git archive, clean by construction)"
+        echo "Tmod_pyTDGL      : {{ TDGL_COMMIT }}  (tag {{ TAG }}, git archive, clean by construction)"
+        echo "Geant4           : $(geant4-config --version)"
+        echo "G4CMP            : $(cat /opt/G4CMP-V10-07-01/share/G4CMP/.g4cmp-version)"
+        echo "compiler         : $(c++ --version | head -1)"
+        echo "RISQ build type  : $(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' /opt/RISQTutorial/build/CMakeCache.txt)"
+        echo "binary sha256    : $(sha256sum /opt/RISQTutorial/build/RISQTutorial | cut -d' ' -f1)"
+        echo "library sha256   : $(sha256sum /opt/RISQTutorial/build/libg4cmpRISQTutorial.so | cut -d' ' -f1)"
+        echo "python tmodtdgl  : $(/opt/conda/envs/tmodtdgl/bin/python -V 2>&1), pip freeze in /opt/envs/tmodtdgl.pip-freeze.txt"
+        echo "python analysis  : $(/opt/conda/envs/analysis/bin/python -V 2>&1), lock in /opt/envs/analysis.installed.txt"
+        echo "NB the sha256 of THIS image file cannot be inside it: record it at run time (README.md)."
+    } > /opt/PROVENANCE
+    # git archive drops .git: run_window.py's git_info() then reports "unknown". Give it the answer.
+    echo "{{ RISQ_COMMIT }}" > /opt/RISQTutorial/.git-commit
+    echo "{{ TDGL_COMMIT }}" > /opt/Tmod_pyTDGL/.git-commit
+
+%test
+    set -e
+    . /etc/profile.d/geant4_g4cmp.sh
+    test -x /opt/RISQTutorial/build/RISQTutorial
+    ldd /opt/RISQTutorial/build/RISQTutorial | grep libG4cmp | grep -q /opt/G4CMP-V10-07-01/
+    # The env's tmodtdgl pins must equal the repo's requirements.txt (drift fails here, not in a job).
+    cd /opt/Tmod_pyTDGL
+    /opt/conda/envs/tmodtdgl/bin/python - <<'EOF'
+import re, importlib.metadata as md
+bad = []
+for line in open("requirements.txt"):
+    m = re.match(r"\s*([A-Za-z0-9_.\-]+)==([^\s#]+)", line)
+    if m and md.version(m[1]) != m[2]:
+        bad.append(f"{m[1]}: env {md.version(m[1])} != requirements {m[2]}")
+assert not bad, bad
+import tdgl, os
+assert os.path.dirname(tdgl.__file__) == "/opt/Tmod_pyTDGL/tdgl", tdgl.__file__   # the repo's modified copy
+print("tmodtdgl env matches requirements.txt; tdgl from", tdgl.__file__)
+EOF
+    # Geometry + physics construction with the repo's lattice tree, no event: a cheap smoke test.
+    d=$(mktemp -d); cd "$d"
+    printf '/control/verbose 0\n/control/echo smoke-ok\n' > smoke.mac
+    G4LATTICEDATA=/opt/RISQTutorial/CrystalMaps RISQ_SIO2_LATTICE=1 \
+        /opt/RISQTutorial/build/RISQTutorial smoke.mac > smoke.log 2>&1 || { tail -30 smoke.log; exit 1; }
+    grep -q smoke-ok smoke.log
+    cd / && rm -rf "$d"
+    echo "smspd-campaign: all checks passed"
+
+%help
+    SMSPD campaign image: smspd-env + RISQTutorial and Tmod_pyTDGL at one tag (see /opt/PROVENANCE and
+    `apptainer inspect --labels`). RISQTutorial is built at /opt/RISQTutorial/build/RISQTutorial.
+
+    Simulation, inside the image (grid job, no host repo needed):
+      apptainer exec -B $OUT:/out smspd-campaign.sif bash -lc \
+        'source /etc/profile.d/geant4_g4cmp.sh; cd /out && $RISQ_BINARY my.mac'
+      (the nominal env knobs normally set by run_sim.sh must then be exported by the job wrapper)
+    TDGL:
+      apptainer exec smspd-campaign.sif bash -c 'cd /opt/Tmod_pyTDGL && py-tdgl run_window.py ...'
+    Analysis:
+      apptainer exec smspd-campaign.sif py-ana /opt/RISQTutorial/AnalysisTools/<script>.py ...

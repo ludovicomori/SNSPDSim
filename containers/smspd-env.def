@@ -1,0 +1,255 @@
+# smspd-env.def: the ENVIRONMENT image for the SMSPD pipeline (no project code inside).
+#
+#   Geant4 11.2.2 (sequential, no GUI) + G4CMP g4cmp-V10-07-01 + micromamba with two Python envs:
+#     tmodtdgl  Python 3.12, the Tmod_pyTDGL pins (the modified pyTDGL itself is NOT installed:
+#               it lives in the repo's ./tdgl and is picked up from the script directory)
+#     analysis  Python 3.14, the AnalysisTools stack (uproot, pandas, pyarrow, matplotlib, ...)
+#
+# Build (no root needed on uaf-*, see README.md). Run from THIS directory, because %files paths
+# are relative to the current directory:
+#   cd ~/g4cmp-project/RISQTutorial/containers
+#   apptainer build --fakeroot --build-arg NPROC=16 smspd-env.sif smspd-env.def
+#
+# Everything is pinned: base image by digest, apt by an Ubuntu snapshot date, source tarballs by
+# sha256, conda packages by an explicit lock (URL + sha256), pip packages by a full constraints file.
+
+Bootstrap: docker
+# ubuntu:22.04 = 22.04.5, amd64 manifest, image created 2026-11-14 (resolved on uaf-4 2026-12-03).
+From: ubuntu@sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b3600f9
+
+%arguments
+    # Ubuntu archive snapshot used for every apt package (https://snapshot.ubuntu.com).
+    UBUNTU_SNAPSHOT=20261201T000000Z
+    # Parallel compile jobs. The Geant4 build dominates the build time.
+    NPROC=16
+
+%files
+    analysis.conda-lock.txt      /opt/envs/analysis.conda-lock.txt
+    tmodtdgl-base.conda-lock.txt /opt/envs/tmodtdgl-base.conda-lock.txt
+    tmodtdgl-constraints.txt     /opt/envs/tmodtdgl-constraints.txt
+
+%labels
+    org.opencontainers.image.title       smspd-env
+    org.opencontainers.image.description Geant4 + G4CMP + Python envs for the SMSPD (RISQTutorial / Tmod_pyTDGL) pipeline
+    smspd.base.os                        Ubuntu 22.04.5 (ubuntu@sha256:b682e31336cc...)
+    smspd.apt.snapshot                   20261201T000000Z
+    smspd.compiler                       gcc 11 (Ubuntu 22.04 build-essential)
+    smspd.geant4.version                 11.2.2
+    smspd.geant4.options                 Release C++17 MT=OFF GDML=OFF Qt=OFF OpenGL=OFF system-expat builtin-zlib/clhep, 11 datasets (no TENDL)
+    smspd.g4cmp.version                  g4cmp-V10-07-01
+    smspd.g4cmp.commit                   8612bd3669916c9e0660a369da131be76e7cc382
+    smspd.micromamba.version             2.0.2
+    smspd.env.tmodtdgl                   Python 3.12.16, jax/jaxlib 0.11.2, klujax 0.5.0, numpy 2.2.6, scipy 1.16.1, pandas 3.0.3, pyarrow 26.0.1
+    smspd.env.analysis                   Python 3.14.6, uproot 5.7.4, awkward 2.9.1, pandas 3.0.3, pyarrow 25.0.0, matplotlib 3.11.0, numpy 2.4.6, scipy 1.18.1, mplhep 1.2.0, nbconvert 7.17.2
+
+%environment
+    # Same values as /etc/profile.d/geant4_g4cmp.sh, so a plain `apptainer exec` is also correct.
+    # (There is no decoy Geant4 in this image; sourcing the profile is still supported.)
+    export G4INSTALL_DIR=/opt/geant4-11.2.2
+    export G4CMPINSTALL=/opt/G4CMP-V10-07-01/share/G4CMP
+    export PATH=/opt/geant4-11.2.2/bin:/opt/G4CMP-V10-07-01/bin:$PATH
+    export LD_LIBRARY_PATH=/opt/G4CMP-V10-07-01/lib:/opt/geant4-11.2.2/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+    export MAMBA_ROOT_PREFIX=/opt/conda
+    # The host $HOME is bound into the container by default: never let ~/.local site-packages
+    # leak into the pinned envs.
+    export PYTHONNOUSERSITE=1
+    export MPLBACKEND=Agg
+    export LC_ALL=C.UTF-8
+    export LANG=C.UTF-8
+
+%post
+    set -euo pipefail
+    export DEBIAN_FRONTEND=noninteractive
+    NPROC={{ NPROC }}
+
+    # ---- OS packages, from a fixed Ubuntu snapshot -------------------------------------------
+    # ca-certificates first from the default archive (the snapshot is https-only).
+    apt-get update
+    apt-get install -y --no-install-recommends ca-certificates
+    S=https://snapshot.ubuntu.com/ubuntu/{{ UBUNTU_SNAPSHOT }}
+    cat > /etc/apt/sources.list <<EOF
+deb $S jammy main universe
+deb $S jammy-updates main universe
+deb $S jammy-security main universe
+EOF
+    apt-get update
+    # build-essential/cmake/make stay in the image: the campaign image compiles RISQTutorial with them.
+    # git: provenance (run_window.py calls `git rev-parse`) and cloning. libexpat1-dev: Geant4 system expat.
+    apt-get install -y --no-install-recommends \
+        build-essential cmake make git curl ca-certificates libexpat1-dev bzip2 xz-utils less procps
+    apt-get clean
+    rm -rf /var/lib/apt/lists/*
+
+    mkdir -p /opt/src
+    cd /opt/src
+
+    # ---- Geant4 11.2.2 ------------------------------------------------------------------------
+    # Options mirror the Geant4 build in SMSPDs/RISQTutorial.sif (/opt/geant4-11.2.2-build/CMakeCache.txt):
+    # Release, C++17, MT OFF, GDML OFF, system expat, builtin zlib/CLHEP, VERBOSE_CODE ON, the same
+    # 11 datasets (G4NDL4.7.1 G4EMLOW8.5 PhotonEvaporation5.7 RadioactiveDecay5.6 G4PARTICLEXS4.0 G4PII1.3
+    # RealSurface2.2 G4SAIDDATA2.0 G4ABLA3.3 G4INCL1.2 G4ENSDFSTATE2.3), no TENDL.
+    # Differences, on purpose: Qt and OpenGL OFF (batch only), examples not installed.
+    # Consequence: macros with /vis/open OGL (throwProton.mac, throwProton_anim.mac, vis*.mac, ...) fail
+    # here; the nominal macros (throwProton_collect_pai.mac, throwProton_coupling_t10.mac) have no /vis.
+    curl -fsSLO https://cern.ch/geant4-data/releases/geant4-v11.2.2.tar.gz
+    echo "d24f65735b8a0a039c00f9434991e99ef119b86c510d0f2ab21155db82a3491d  geant4-v11.2.2.tar.gz" | sha256sum -c -
+    tar xzf geant4-v11.2.2.tar.gz
+    cmake -S geant4-v11.2.2 -B geant4-build \
+        -DCMAKE_INSTALL_PREFIX=/opt/geant4-11.2.2 \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_STANDARD=17 \
+        -DGEANT4_BUILD_MULTITHREADED=OFF \
+        -DGEANT4_BUILD_VERBOSE_CODE=ON \
+        -DGEANT4_BUILD_STORE_TRAJECTORY=ON \
+        -DGEANT4_INSTALL_DATA=ON \
+        -DGEANT4_INSTALL_DATASETS_TENDL=OFF \
+        -DGEANT4_INSTALL_DATA_TIMEOUT=3000 \
+        -DGEANT4_INSTALL_EXAMPLES=OFF \
+        -DGEANT4_INSTALL_PACKAGE_CACHE=OFF \
+        -DGEANT4_USE_GDML=OFF \
+        -DGEANT4_USE_QT=OFF \
+        -DGEANT4_USE_OPENGL_X11=OFF \
+        -DGEANT4_USE_RAYTRACER_X11=OFF \
+        -DGEANT4_USE_XM=OFF \
+        -DGEANT4_USE_FREETYPE=OFF \
+        -DGEANT4_USE_SYSTEM_EXPAT=ON \
+        -DGEANT4_USE_SYSTEM_ZLIB=OFF \
+        -DGEANT4_USE_SYSTEM_CLHEP=OFF \
+        -DGEANT4_ENABLE_TESTING=OFF
+    cmake --build geant4-build -j "$NPROC"
+    cmake --install geant4-build
+    cp geant4-build/CMakeCache.txt /opt/geant4-11.2.2/share/Geant4/CMakeCache.build.txt   # record of the options
+    rm -rf geant4-build geant4-v11.2.2 geant4-v11.2.2.tar.gz
+
+    # ---- G4CMP g4cmp-V10-07-01 ------------------------------------------------------------------
+    # Flags from docs/guide_4p7nm_and_g4cmp_upgrade.md B3. -DG4CMP_VERSION is needed because the tarball
+    # has no .git (CMakeLists.txt:85-104 would fall back to "unknown"). Release is also the V10-07-01
+    # default; NB the V10-03-00 build in the old image was compiled with no -O flags at all.
+    curl -fsSL -o g4cmp.tar.gz https://github.com/G4CMP/G4CMP/archive/refs/tags/g4cmp-V10-07-01.tar.gz
+    echo "1733ae02865d851ee3750c475d79e590a5c77f6ce6fd5be6bdf530a50e771d07  g4cmp.tar.gz" | sha256sum -c -
+    tar xzf g4cmp.tar.gz
+    cmake -S G4CMP-g4cmp-V10-07-01 -B g4cmp-build \
+        -DGeant4_DIR=/opt/geant4-11.2.2/lib/cmake/Geant4 \
+        -DCMAKE_INSTALL_PREFIX=/opt/G4CMP-V10-07-01 \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DG4CMP_VERSION=g4cmp-V10-07-01 \
+        -DINSTALL_VALIDATION=OFF \
+        -DINSTALL_EXAMPLES=OFF \
+        -DBUILD_G4CMP_TOOLS=ON \
+        -DBUILD_G4CMP_TESTS=OFF
+    cmake --build g4cmp-build -j "$NPROC"
+    cmake --install g4cmp-build
+    rm -rf g4cmp-build G4CMP-g4cmp-V10-07-01 g4cmp.tar.gz
+    cd / && rm -rf /opt/src
+
+    # ---- /etc/profile.d/geant4_g4cmp.sh (same file name as the old image: run_sim.sh sources it) --
+    cat > /etc/profile.d/geant4_g4cmp.sh <<'EOF'
+# Geant4 11.2.2 + G4CMP g4cmp-V10-07-01 (smspd-env image). Sourced by scripts/run_sim.sh.
+unset G4NEUTRONHPDATA G4LEDATA G4LEVELGAMMADATA G4RADIOACTIVEDATA
+unset G4PARTICLEXSDATA G4PIIDATA G4REALSURFACEDATA G4SAIDXSDATA
+unset G4ABLADATA G4INCLDATA G4ENSDFSTATEDATA G4LATTICEDATA
+
+source /opt/geant4-11.2.2/bin/geant4.sh
+
+D=/opt/geant4-11.2.2/share/Geant4/data
+export G4NEUTRONHPDATA=$D/G4NDL4.7.1
+export G4LEDATA=$D/G4EMLOW8.5
+export G4LEVELGAMMADATA=$D/PhotonEvaporation5.7
+export G4RADIOACTIVEDATA=$D/RadioactiveDecay5.6
+export G4PARTICLEXSDATA=$D/G4PARTICLEXS4.0
+export G4PIIDATA=$D/G4PII1.3
+export G4REALSURFACEDATA=$D/RealSurface2.2
+export G4SAIDXSDATA=$D/G4SAIDDATA2.0
+export G4ABLADATA=$D/G4ABLA3.3
+export G4INCLDATA=$D/G4INCL1.2
+export G4ENSDFSTATEDATA=$D/G4ENSDFSTATE2.3
+unset D
+# Upstream maps; run_sim.sh re-exports its own G4LATTICEDATA (the repo's CrystalMaps) after this file.
+export G4LATTICEDATA=/opt/G4CMP-V10-07-01/share/G4CMP/CrystalMaps
+# G4CMPConfigManager reads .g4cmp-version from here, so /g4cmp/version prints the real tag.
+export G4CMPINSTALL=/opt/G4CMP-V10-07-01/share/G4CMP
+export LD_LIBRARY_PATH=/opt/G4CMP-V10-07-01/lib:/opt/geant4-11.2.2/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export PATH=/opt/geant4-11.2.2/bin:$PATH
+EOF
+    # Fail the build now if a dataset directory named above does not exist.
+    bash -c 'source /etc/profile.d/geant4_g4cmp.sh
+             for v in G4NEUTRONHPDATA G4LEDATA G4LEVELGAMMADATA G4RADIOACTIVEDATA G4PARTICLEXSDATA G4PIIDATA \
+                      G4REALSURFACEDATA G4SAIDXSDATA G4ABLADATA G4INCLDATA G4ENSDFSTATEDATA G4LATTICEDATA; do
+               [ -d "${!v}" ] || { echo "missing $v=${!v}"; exit 1; }; done
+             [ "$(geant4-config --version)" = 11.2.2 ]
+             [ "$(cat "$G4CMPINSTALL/.g4cmp-version")" = g4cmp-V10-07-01 ]'
+
+    # ---- micromamba + the two Python envs --------------------------------------------------------
+    curl -fsSL -o /usr/local/bin/micromamba \
+        https://github.com/mamba-org/micromamba-releases/releases/download/2.0.2-0/micromamba-linux-64
+    echo "0a20f60e07414f6ad7ffd64c7f9efd9d2d2fa4a1a49db4118498c2699b231118  /usr/local/bin/micromamba" | sha256sum -c -
+    chmod 0755 /usr/local/bin/micromamba
+    export MAMBA_ROOT_PREFIX=/opt/conda
+
+    # analysis: fully from the explicit conda-forge lock (195 packages, URL + sha256 each).
+    micromamba create -y -n analysis --file /opt/envs/analysis.conda-lock.txt
+
+    # tmodtdgl: Python + pip from a lock, then pip wheels pinned by the full constraints file.
+    # Direct deps = Tmod_pyTDGL/requirements.txt + pyarrow + pandas. The campaign image re-checks the
+    # repo's requirements.txt against this env (%test there), so drift between the two fails loudly.
+    micromamba create -y -n tmodtdgl --file /opt/envs/tmodtdgl-base.conda-lock.txt
+    /opt/conda/envs/tmodtdgl/bin/python -m pip install --no-cache-dir --only-binary=:all: \
+        -c /opt/envs/tmodtdgl-constraints.txt \
+        jax jaxlib klujax numpy scipy matplotlib h5py meshpy shapely pint numba tqdm cloudpickle joblib pytest \
+        pyarrow pandas
+    /opt/conda/envs/tmodtdgl/bin/python -m pip check
+    # The modified pyTDGL must come from the repo's ./tdgl, never from site-packages.
+    # (`! cmd` would not trip `set -e`, hence the explicit if.)
+    if /opt/conda/envs/tmodtdgl/bin/python -m pip show tdgl >/dev/null 2>&1; then
+        echo "tdgl is pip-installed in tmodtdgl: it must not be" >&2; exit 1
+    fi
+
+    # What was actually installed, for provenance.
+    micromamba env export -n analysis --explicit > /opt/envs/analysis.installed.txt
+    micromamba list -n tmodtdgl > /opt/envs/tmodtdgl.conda-list.txt
+    /opt/conda/envs/tmodtdgl/bin/python -m pip freeze > /opt/envs/tmodtdgl.pip-freeze.txt
+    micromamba clean -a -y
+    find /opt/conda -name '__pycache__' -prune -exec rm -rf {} + || true
+    rm -rf /root/.cache
+
+    # Short interpreter names: `py-tdgl run_window.py ...`, `py-ana script.py`.
+    printf '#!/bin/sh\nexec /opt/conda/envs/tmodtdgl/bin/python "$@"\n' > /usr/local/bin/py-tdgl
+    printf '#!/bin/sh\nexec /opt/conda/envs/analysis/bin/python "$@"\n'  > /usr/local/bin/py-ana
+    chmod 0755 /usr/local/bin/py-tdgl /usr/local/bin/py-ana
+
+    # The project repos live in the campaign image, owned by root; let git read them as any user
+    # (otherwise git refuses "dubious ownership" and run_window.py records an empty revision).
+    git config --system --add safe.directory '*'
+
+%test
+    set -e
+    . /etc/profile.d/geant4_g4cmp.sh
+    test "$(geant4-config --version)" = 11.2.2
+    geant4-config --has-feature multithreading | grep -q no
+    test -f /opt/G4CMP-V10-07-01/lib/libG4cmp.so
+    test "$(cat $G4CMPINSTALL/.g4cmp-version)" = g4cmp-V10-07-01
+    /opt/conda/envs/tmodtdgl/bin/python -c "import jax, klujax, numpy, scipy, h5py, meshpy, shapely, pint, numba, pyarrow, pandas; assert jax.__version__ == '0.11.2', jax.__version__"
+    /opt/conda/envs/analysis/bin/python -c "import uproot, awkward, pandas, pyarrow, matplotlib, numpy, scipy, mplhep, nbconvert; assert uproot.__version__ == '5.7.4'"
+    /opt/conda/envs/analysis/bin/jupyter nbconvert --version
+    echo "smspd-env: all checks passed"
+
+%help
+    SMSPD environment image: Geant4 11.2.2 + G4CMP g4cmp-V10-07-01 + Python envs. No project code.
+
+    Geant4:  /opt/geant4-11.2.2  (sequential, no Qt/OpenGL: batch only; build options in
+             /opt/geant4-11.2.2/share/Geant4/CMakeCache.build.txt)
+    G4CMP:   /opt/G4CMP-V10-07-01  (cmake config: /opt/G4CMP-V10-07-01/cmake)
+    Env:     /etc/profile.d/geant4_g4cmp.sh  (sourced by RISQTutorial/scripts/run_sim.sh; the same
+             values are also in the image environment)
+    Python:  /opt/conda/envs/tmodtdgl/bin/python   (= py-tdgl)  Tmod_pyTDGL; run its scripts from the
+             repo directory so ./tdgl is imported, the modified pyTDGL is NOT installed
+             /opt/conda/envs/analysis/bin/python   (= py-ana)   AnalysisTools, jupyter nbconvert
+    Locks:   /opt/envs/  (input locks and what was actually installed)
+
+    Build RISQTutorial against it:
+      apptainer exec -B $PWD:/work smspd-env.sif bash -lc 'cd /work && \
+        cmake -S . -B build-env -DCMAKE_BUILD_TYPE=Release \
+              -DGeant4_DIR=/opt/geant4-11.2.2/lib/cmake/Geant4 -DG4CMP_DIR=/opt/G4CMP-V10-07-01/cmake && \
+        cmake --build build-env -j8'
+    Builds made in this image must run in this image (and vice versa): never mix with the old
+    RISQTutorial.sif builds (different G4CMP, compiler and library paths).
