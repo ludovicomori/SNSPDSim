@@ -43,7 +43,7 @@ From: {{ ENV_SIF }}
     export TMOD_REPO=/opt/Tmod_pyTDGL
     export RISQ_BINARY=/opt/RISQTutorial/build/RISQTutorial
 
-%post
+%post -c /bin/bash
     set -euo pipefail
 
     # ---- the two repos, from git-archive tars; refuse a tar that is not the declared commit -----
@@ -104,7 +104,7 @@ From: {{ ENV_SIF }}
     echo "{{ RISQ_COMMIT }}" > /opt/RISQTutorial/.git-commit
     echo "{{ TDGL_COMMIT }}" > /opt/Tmod_pyTDGL/.git-commit
 
-%test
+%test -c /bin/bash
     set -e
     . /etc/profile.d/geant4_g4cmp.sh
     test -x /opt/RISQTutorial/build/RISQTutorial

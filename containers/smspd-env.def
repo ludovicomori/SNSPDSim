@@ -57,7 +57,7 @@ From: ubuntu@sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b36
     export LC_ALL=C.UTF-8
     export LANG=C.UTF-8
 
-%post
+%post -c /bin/bash
     set -euo pipefail
     export DEBIAN_FRONTEND=noninteractive
     NPROC={{ NPROC }}
@@ -221,7 +221,7 @@ EOF
     # (otherwise git refuses "dubious ownership" and run_window.py records an empty revision).
     git config --system --add safe.directory '*'
 
-%test
+%test -c /bin/bash
     set -e
     . /etc/profile.d/geant4_g4cmp.sh
     test "$(geant4-config --version)" = 11.2.2
