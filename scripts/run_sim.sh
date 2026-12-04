@@ -233,12 +233,13 @@ mkdir -p "$RUN_DIR/config" "$RUN_DIR/plots"
 
 # --beam-xy X,Y (micrometres): move the pencil beam transversely by rewriting the
 # x and y of /gps/pos/centre, keeping the macro's own z and unit. Needed because
-# the default (0,0) sits in the 2250 nm gap between strips 119 and 120 of the
-# meander (docs/TODO.md A12); strip 120 is centred at y = +1.875 um.
+# the impact point is the scan variable. 4.7 nm device (31 strips, 1 um wide, 4 um pitch): the default (0,0) is
+# the centre of strip 15; the wire edge is y = +0.5 um and the gap centre y = +2 um. (On the old 3 nm geometry,
+# (0,0) was a gap and strip 120 sat at y = +1.875 um.)
 BEAM_X_UM=""; BEAM_Y_UM=""
 if [[ -n "$BEAMXY" ]]; then
   [[ "$BEAMXY" =~ ^(-?[0-9]*\.?[0-9]+),(-?[0-9]*\.?[0-9]+)$ ]] || {
-    echo "run_sim.sh: --beam-xy wants X,Y in micrometres, e.g. 0,1.875" >&2; exit 2; }
+    echo "run_sim.sh: --beam-xy wants X,Y in micrometres, e.g. 0,2" >&2; exit 2; }
   BEAM_X_UM="${BASH_REMATCH[1]}"; BEAM_Y_UM="${BASH_REMATCH[2]}"
   grep -q '^[[:space:]]*/gps/pos/centre' "$MACRO" || {
     echo "run_sim.sh: --beam-xy given but $(basename "$MACRO") has no /gps/pos/centre line" >&2; exit 2; }
@@ -311,7 +312,7 @@ export RISQ_NTUPLE_MODE="${RISQ_NTUPLE_MODE:-reduced}"
   # Geometry/physics env overrides read by DetectorConstruction. Recorded here
   # because they change the simulated device without changing a tracked file.
   echo "RISQ_SIO2_LATTICE : ${RISQ_SIO2_LATTICE:-<unset, oxide lattice OFF>}"
-  echo "RISQ_NUM_STRIPS   : ${RISQ_NUM_STRIPS:-<unset, 240>}"
+  echo "RISQ_NUM_STRIPS   : ${RISQ_NUM_STRIPS:-<unset, 31>}"
   echo "RISQ_SIO2_MAX_STEP_NM : ${RISQ_SIO2_MAX_STEP_NM:-<unset, 14>}"
   echo "build dir         : $BUILD_DIR"
   # Which CrystalMaps tree the lattices were read from. This selects the actual

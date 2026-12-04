@@ -37,14 +37,14 @@ import matplotlib.patches as mpatches
 
 # Compiled defaults, from RISQTutorialDetectorConstruction.cc.
 DEFAULTS = dict(
-    half_xy_mm=5.000,        # 10 x 10 mm substrate
+    half_xy_mm=0.500,        # 1 x 1 mm die
     si_um=525.0,
-    sio2_nm=280.0,
-    n_strips=240,
-    strip_len_mm=0.900,      # along X
-    strip_width_nm=1500.0,   # along Y
-    strip_gap_nm=2250.0,
-    film_nm=3.0,
+    sio2_nm=240.0,
+    n_strips=31,             # one pixel of the 4.7 nm device
+    strip_len_mm=0.990,      # along X
+    strip_width_nm=1000.0,   # along Y
+    strip_gap_nm=3000.0,
+    film_nm=4.7,
 )
 
 C_SI, C_SIO2, C_WSI, C_AIR = "#7fb2d9", "#e0b050", "#d94f4f", "#f2f2f2"

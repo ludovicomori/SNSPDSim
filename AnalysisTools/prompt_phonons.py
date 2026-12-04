@@ -156,7 +156,7 @@ VOLUME_NAMES = {0: "world", 1: "Si", 2: "SiO2", 3: "WSi wire", 4: "SiO2 cap"}
 
 # Geometry landmarks, mm. The wire's underside sits on the oxide's top face.
 Z_WIRE_BOTTOM = 0.262740
-Z_WIRE_TOP = 0.262743
+Z_WIRE_TOP = 0.2627447          # 4.7 nm film (cosmetic; only Z_WIRE_BOTTOM is used)
 Z_SI_TOP = 0.262500
 
 

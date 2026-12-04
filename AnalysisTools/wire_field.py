@@ -30,7 +30,7 @@ PROXY FIELD (set aside) eps(x, y, t), excess energy density in the film [eV/nm^3
             It is a SCREENING tool: it has no superconducting non-linearity, no
             non-thermal distributions, and no strip edges (diffusion spills into
             the gaps, which are masked out; within tau ~ 100 ps the spread is
-            ~ 100 nm against a 1.5 um strip). See docs/state.md §0.
+            ~ 100 nm against a 1 um strip). See docs/state.md §0.
 
             E_L(x, y, t): eps integrated over a cylinder of diameter L through
             the film -- "energy inside one hotspot-sized volume" -- the number
@@ -39,8 +39,10 @@ PROXY FIELD (set aside) eps(x, y, t), excess energy density in the film [eV/nm^3
 CAVEATS
   * Weights: Track Weight is a statistical weight. eps is an EXPECTATION, not a
     single-event field (a weight-3.33 phonon is not 3.33 phonons at one spot).
-  * filmAbsorption = 1: every phonon touching the wire is absorbed, so the
-    injected energy is an upper bound; chi (escape fraction) scales it down.
+  * Absorption per incidence = filmAbsorption x the KaplanQP pair-breaking
+    probability 1 - exp(-4 d / l(E)) (G4CMPKaplanQP); only absorbed phonons
+    >= 2Delta appear in the hits file. Unabsorbed phonons are reflected and
+    tracked further. chi (escape fraction) is applied on top in the proxy.
   * Phonons the wire bounces back (below 2Delta, or passing untouched) are not
     in the hits file and so are not injected.
   * The run's time cut (10 ns for the reference run) ends the picture.
@@ -58,16 +60,16 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prompt_phonons as pp
 
-# ── Meander geometry (RISQTutorialDetectorConstruction.cc:550-574) ───────────
-N_STRIPS = 240
-STRIP_PITCH_NM = 3750.
-STRIP_WIDTH_NM = 1500.
-STRIP_HALF_LEN_NM = 450e3          # strips run along x, |x| < 0.45 mm
-FILM_D_NM = 3.
+# ── Meander geometry (RISQTutorialDetectorConstruction.cc:549-558), 4.7 nm device ──
+N_STRIPS = 31
+STRIP_PITCH_NM = 4000.
+STRIP_WIDTH_NM = 1000.
+STRIP_HALF_LEN_NM = 495e3          # strips run along x, |x| < 0.495 mm (0.99 mm strips)
+FILM_D_NM = 4.7
 
 
 def strip_centre_nm(i):
-    """y centre of strip i (0..239)."""
+    """y centre of strip i (0..30)."""
     return -N_STRIPS * STRIP_PITCH_NM / 2. + (i + 0.5) * STRIP_PITCH_NM
 
 
@@ -180,7 +182,7 @@ def flux_map(inj, strip, x_range_um=(-15., 15.), dx_um=0.25, t_edges_ps=None):
     return flux, x_edges, np.asarray(t_edges_ps)
 
 
-def plot_flux_maps(inj, strips=(119, 120, 121), x_range_um=(-15., 15.), dx_um=0.25,
+def plot_flux_maps(inj, strips=(14,15,16), x_range_um=(-15., 15.), dx_um=0.25,
                    t_edges_ps=None, heavy_weight=100.):
     """One flux map per strip, shared log colour scale. Injections with weight
     >= heavy_weight are circled: they are single statistical packets, not a
@@ -199,7 +201,7 @@ def plot_flux_maps(inj, strips=(119, 120, 121), x_range_um=(-15., 15.), dx_um=0.
         ax.scatter(h.x_nm * 1e-3, h.t_ps, s=30, facecolors="none", edgecolors="r",
                    linewidths=0.8)
         ax.set_yscale("log")
-        ax.set_title(f"strip {s}" + (" (beam)" if s == 120 else ""), fontsize=11)
+        ax.set_title(f"strip {s}" + (" (beam)" if s == 15 else ""), fontsize=11)
         ax.set_xlabel("x along strip [µm]")
     axes[0][0].set_ylabel("Time of arrival [ps]")
     fig.colorbar(pcm, ax=axes[0].tolist(), label="incident flux [eV / (µm·ps)]")
@@ -258,7 +260,7 @@ def animate_flux(inj, out, fps=6, **kw):
 
 # ── Proxy field ──────────────────────────────────────────────────────────────
 
-def evolve(inj, centre_nm=(0., 1875.), half_window_nm=15000., dx_nm=40.,
+def evolve(inj, centre_nm=(0., 0.), half_window_nm=15000., dx_nm=40.,
            D_nm2_ps=60., tau_ps=100., chi=0., frame_t_ps=None, dt_ps=None,
            t_end_ps=None):
     """Advance eps on a square grid around centre_nm and snapshot it.
@@ -365,7 +367,7 @@ def plot_max_vs_time(summ, E_th_eV=(0.1, 0.3, 1.0), ax=None, label=None):
     return ax
 
 
-def plot_waterfall(res, E_L, strip=120, across="centre", ax=None, xlim_um=None):
+def plot_waterfall(res, E_L, strip=15, across="centre", ax=None, xlim_um=None):
     """E_L along one strip (x) against log time. across: 'centre' or 'edge'."""
     import matplotlib.pyplot as plt
     from matplotlib.colors import LogNorm

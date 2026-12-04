@@ -30,7 +30,7 @@ Things to know before reading the plot
   Protons that never reach it are excluded from the mean and REPORTED
   (column n_reached), because a mean that quietly drops them is biased early.
 * Energy is weighted (Energy Deposited x Track Weight), as for the efficiency.
-  One hit therefore adds weight x ~0.85 meV at a time, so the crossing time is
+  One hit therefore adds weight x ~0.56 meV (2 Delta, T_c 1.85 K) at a time, so the crossing time is
   resolved only to the arrival spacing of hits of that size. The table reports
   eV_per_hit; runs with a smaller G4CMP_MIN_GENPARTICLES carry heavier weights
   and so cross the threshold in coarser steps.
