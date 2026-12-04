@@ -27,6 +27,10 @@ From: ubuntu@sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b36
     analysis.conda-lock.txt      /opt/envs/analysis.conda-lock.txt
     tmodtdgl-base.conda-lock.txt /opt/envs/tmodtdgl-base.conda-lock.txt
     tmodtdgl-constraints.txt     /opt/envs/tmodtdgl-constraints.txt
+    # Geant4 data sets, copied from SMSPDs/RISQTutorial.sif (same 11 versions, identical files) so the build
+    # does not depend on the CERN data server (a G4NDL download broke mid-transfer on 2026-12-04).
+    geant4-data-11.2.2           /opt/geant4-11.2.2/share/Geant4/data
+    geant4-data-11.2.2.sha256    /opt/geant4-11.2.2/share/Geant4/data.sha256
 
 %labels
     org.opencontainers.image.title       smspd-env
@@ -91,7 +95,7 @@ EOF
     # Differences, on purpose: Qt and OpenGL OFF (batch only), examples not installed.
     # Consequence: macros with /vis/open OGL (throwProton.mac, throwProton_anim.mac, vis*.mac, ...) fail
     # here; the nominal macros (throwProton_collect_pai.mac, throwProton_coupling_t10.mac) have no /vis.
-    curl -fsSLO https://cern.ch/geant4-data/releases/geant4-v11.2.2.tar.gz
+    curl --retry 5 --retry-all-errors --retry-delay 10 -fsSLO https://cern.ch/geant4-data/releases/geant4-v11.2.2.tar.gz
     echo "d24f65735b8a0a039c00f9434991e99ef119b86c510d0f2ab21155db82a3491d  geant4-v11.2.2.tar.gz" | sha256sum -c -
     tar xzf geant4-v11.2.2.tar.gz
     cmake -S geant4-v11.2.2 -B geant4-build \
@@ -101,9 +105,8 @@ EOF
         -DGEANT4_BUILD_MULTITHREADED=OFF \
         -DGEANT4_BUILD_VERBOSE_CODE=ON \
         -DGEANT4_BUILD_STORE_TRAJECTORY=ON \
-        -DGEANT4_INSTALL_DATA=ON \
-        -DGEANT4_INSTALL_DATASETS_TENDL=OFF \
-        -DGEANT4_INSTALL_DATA_TIMEOUT=3000 \
+        -DGEANT4_INSTALL_DATA=OFF \
+        -DGEANT4_INSTALL_DATADIR=/opt/geant4-11.2.2/share/Geant4/data \
         -DGEANT4_INSTALL_EXAMPLES=OFF \
         -DGEANT4_INSTALL_PACKAGE_CACHE=OFF \
         -DGEANT4_USE_GDML=OFF \
@@ -120,12 +123,14 @@ EOF
     cmake --install geant4-build
     cp geant4-build/CMakeCache.txt /opt/geant4-11.2.2/share/Geant4/CMakeCache.build.txt   # record of the options
     rm -rf geant4-build geant4-v11.2.2 geant4-v11.2.2.tar.gz
+    # Data sets came in via %files (copied from the old image): verify every file against the manifest.
+    (cd /opt/geant4-11.2.2/share/Geant4/data && sha256sum -c --quiet ../data.sha256) && echo "Geant4 data sets: all files match the manifest"
 
     # ---- G4CMP g4cmp-V10-07-01 ------------------------------------------------------------------
     # Flags from docs/guide_4p7nm_and_g4cmp_upgrade.md B3. -DG4CMP_VERSION is needed because the tarball
     # has no .git (CMakeLists.txt:85-104 would fall back to "unknown"). Release is also the V10-07-01
     # default; NB the V10-03-00 build in the old image was compiled with no -O flags at all.
-    curl -fsSL -o g4cmp.tar.gz https://github.com/G4CMP/G4CMP/archive/refs/tags/g4cmp-V10-07-01.tar.gz
+    curl --retry 5 --retry-all-errors --retry-delay 10 -fsSL -o g4cmp.tar.gz https://github.com/G4CMP/G4CMP/archive/refs/tags/g4cmp-V10-07-01.tar.gz
     echo "1733ae02865d851ee3750c475d79e590a5c77f6ce6fd5be6bdf530a50e771d07  g4cmp.tar.gz" | sha256sum -c -
     tar xzf g4cmp.tar.gz
     cmake -S G4CMP-g4cmp-V10-07-01 -B g4cmp-build \
@@ -180,19 +185,19 @@ EOF
              [ "$(cat "$G4CMPINSTALL/.g4cmp-version")" = g4cmp-V10-07-01 ]'
 
     # ---- micromamba + the two Python envs --------------------------------------------------------
-    curl -fsSL -o /usr/local/bin/micromamba \
+    curl --retry 5 --retry-all-errors --retry-delay 10 -fsSL -o /usr/local/bin/micromamba \
         https://github.com/mamba-org/micromamba-releases/releases/download/2.0.2-0/micromamba-linux-64
     echo "0a20f60e07414f6ad7ffd64c7f9efd9d2d2fa4a1a49db4118498c2699b231118  /usr/local/bin/micromamba" | sha256sum -c -
     chmod 0755 /usr/local/bin/micromamba
     export MAMBA_ROOT_PREFIX=/opt/conda
 
     # analysis: fully from the explicit conda-forge lock (195 packages, URL + sha256 each).
-    micromamba create -y -n analysis --file /opt/envs/analysis.conda-lock.txt
+    for try in 1 2 3; do micromamba create -y -n analysis --file /opt/envs/analysis.conda-lock.txt && break; echo "micromamba retry $try"; sleep 30; done
 
     # tmodtdgl: Python + pip from a lock, then pip wheels pinned by the full constraints file.
     # Direct deps = Tmod_pyTDGL/requirements.txt + pyarrow + pandas. The campaign image re-checks the
     # repo's requirements.txt against this env (%test there), so drift between the two fails loudly.
-    micromamba create -y -n tmodtdgl --file /opt/envs/tmodtdgl-base.conda-lock.txt
+    for try in 1 2 3; do micromamba create -y -n tmodtdgl --file /opt/envs/tmodtdgl-base.conda-lock.txt && break; echo "micromamba retry $try"; sleep 30; done
     /opt/conda/envs/tmodtdgl/bin/python -m pip install --no-cache-dir --only-binary=:all: \
         -c /opt/envs/tmodtdgl-constraints.txt \
         jax jaxlib klujax numpy scipy matplotlib h5py meshpy shapely pint numba tqdm cloudpickle joblib pytest \
