@@ -46,6 +46,7 @@
 #   RISQ_OUTPUT_ROOT   where run directories are created (default: outputs/).
 #                      Bound into the container as /out, so /ceph works.
 #   RISQ_NOMINAL=0     do not apply the nominal defaults.
+#   RISQ_KEEP_ONLY_INJECTIONS=1  campaign mode: keep injections.parquet, delete the ROOT ntuple and hits file.
 #   RISQ_BUILD_DIR     build directory holding the binary, relative to the repo
 #                      (default: build). Lets a changed geometry run from its own
 #                      build while another run still uses build/.
@@ -458,6 +459,23 @@ if [[ $DO_PLOTS -eq 1 ]]; then
     ) >> "$RUN_DIR/config/run.log" 2>&1 \
       || echo "run_sim.sh: WARNING — plotting failed, see config/run.log" >&2
     echo "run_sim.sh: plots in $DISPLAY_DIR/plots/"
+  fi
+fi
+
+# RISQ_KEEP_ONLY_INJECTIONS=1 (campaign jobs): write injections.parquet if it is not there yet, then delete the
+# big intermediate files (phonon_steps.root, RISQTutorial_hits.txt). Only deletes when the parquet exists.
+if [[ "${RISQ_KEEP_ONLY_INJECTIONS:-0}" == "1" ]]; then
+  if [[ ! -f "$RUN_DIR/injections.parquet" && -f "$RUN_DIR/RISQTutorial_hits.txt" && \
+        $(wc -l < "$RUN_DIR/RISQTutorial_hits.txt") -gt 1 ]]; then
+    "$NANOW_PY" "$REPO_DIR/AnalysisTools/wire_field.py" --write-injections "$RUN_DIR" \
+        >> "$RUN_DIR/config/run.log" 2>&1 || true
+  fi
+  if [[ -f "$RUN_DIR/injections.parquet" ]]; then
+    rm -f "$RUN_DIR/phonon_steps.root" "$RUN_DIR/RISQTutorial_hits.txt"
+    echo "run_sim.sh: RISQ_KEEP_ONLY_INJECTIONS=1 -> kept injections.parquet, deleted phonon_steps.root and the hits file" \
+      | tee -a "$RUN_DIR/config/run.log"
+  else
+    echo "run_sim.sh: WARNING — RISQ_KEEP_ONLY_INJECTIONS=1 but no injections.parquet; keeping all files" >&2
   fi
 fi
 
