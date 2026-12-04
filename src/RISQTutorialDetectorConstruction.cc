@@ -124,13 +124,13 @@ void RISQTutorialDetectorConstruction::DefineMaterials()
   fNiobium      = nist->FindOrBuildMaterial("G4_Nb");
 
   // ── WSi: the SMSPD microwire material (ported from SNSPDHighEnergy) ────────
-  // Stoichiometric W:Si = 1:2 at 9.3 g/cm3. Real sputtered films are closer to
+  // Stoichiometric W:Si = 42:58 at 10.5 g/cm3 (rough estimate). Real sputtered films are closer to
   // W_0.8 Si_0.2 and amorphous, so treat this as the donor's working
   // approximation rather than a measured composition.
-  const G4double density_WSi = 9.3*g/cm3;
+  const G4double density_WSi = 10.5*g/cm3;
   fWSi = new G4Material("WSi", density_WSi, 2);
-  fWSi->AddElement(nist->FindOrBuildElement("W"),  1);
-  fWSi->AddElement(nist->FindOrBuildElement("Si"), 2);
+  fWSi->AddElement(nist->FindOrBuildElement("W"),  42);
+  fWSi->AddElement(nist->FindOrBuildElement("Si"), 58);
 }
 
 //....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo....
@@ -546,16 +546,16 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
   // margin of bare oxide around it. With the oversized halfXY = 5.0 mm die the
   // same meander covers only 0.3% of the face, which is why the slab
   // idealisation was introduced in the first place.
-  const G4double wireLenX     = 0.900*mm;      // strip length along X
-  const G4double stripWidthY  = 1500.*nm;      // strip width along Y
-  const G4double stripGapY    = 2250.*nm;      // gap between adjacent strips
-  const G4double stripPitchY  = stripWidthY + stripGapY;   // 3750 nm
+  const G4double wireLenX     = 0.990*mm;      // strip length along X
+  const G4double stripWidthY  = 1000.*nm;      // strip width along Y
+  const G4double stripGapY    = 3000.*nm;      // gap between adjacent strips
+  const G4double stripPitchY  = stripWidthY + stripGapY;   // 4000 nm
 
   // Number of strips. The donor uses 240 (spanning 0.9 mm). Each strip adds a
   // box plus a turn to a G4MultiUnion, and voxelisation cost grows with the
   // node count, so allow a cheap override for quick tests without a rebuild:
   //   RISQ_NUM_STRIPS=8 ./RISQTutorial ../G4Macros/foo.mac
-  G4int numStrips = 240;
+  G4int numStrips = 31;
   if (const char* envStrips = std::getenv("RISQ_NUM_STRIPS")) {
     const G4int v = std::atoi(envStrips);
     if (v > 0) numStrips = v;
@@ -1005,7 +1005,7 @@ void RISQTutorialDetectorConstruction::AttachPhononSensor(
   sensorProp->AddConstProperty("filmAbsorption",
                                RISQTutorialConfigManager::GetFilmAbsorption(), true);
   // Was 90 nm, copied from the tutorial's aluminium sensor. Our wire is 3 nm.
-  sensorProp->AddConstProperty("filmThickness",       3.*CLHEP::nm,             true);
+  sensorProp->AddConstProperty("filmThickness",       4.7*CLHEP::nm,             true);
   // BCS: Delta = 1.764 * k_B * Tc. Tc = 2.8 K is the measured value for THIS
   // stack (3 nm WSi on 240 nm oxide on Si; Pena et al., JINST 20 P03001 (2025),
   // arXiv:2410.00251), giving Delta = 0.426 meV and a 2*Delta collection
