@@ -208,7 +208,7 @@ void RISQTutorialDetectorConstruction::SetupGeometry()
 
   // WSi film thickness. Needed this early because the oxide volume's thickness
   // depends on it when there is a cap.
-  const G4double stripThickZ =   3.*nm;
+  const G4double stripThickZ =   4.7*nm;   // 4.7 nm device (Wang et al., arXiv:2510.11725)
 
   // SiO2 capping layer over the wire (docs/TODO.md A6). Swap the two lines to
   // change it, and rebuild:
@@ -1015,11 +1015,11 @@ void RISQTutorialDetectorConstruction::AttachPhononSensor(
   // Tc ~ 3.9 K, and 1.764*k_B*3.9 K = 0.59 meV. The relation holds for WSi.
   // The 4.7 nm device (Wang et al., arXiv:2510.11725) has Tc = 1.85 K instead,
   // i.e. Delta = 0.281 meV -- change this if modelling that geometry.
-  sensorProp->AddConstProperty("gapEnergy",           0.426e-3*CLHEP::eV,       true);
+  sensorProp->AddConstProperty("gapEnergy",           0.281e-3*CLHEP::eV,       true);
   sensorProp->AddConstProperty("lowQPLimit",          3.,                       true);
-  sensorProp->AddConstProperty("phononLifetime",      4.17*CLHEP::ps,           true);
+  sensorProp->AddConstProperty("phononLifetime",      160*CLHEP::ps,           true);
   sensorProp->AddConstProperty("phononLifetimeSlope", 0.29,                     true);
-  sensorProp->AddConstProperty("vSound",              3.480*CLHEP::km/CLHEP::s, true);
+  sensorProp->AddConstProperty("vSound",              3.2*CLHEP::km/CLHEP::s, true);
   sensorProp->AddConstProperty("subgapAbsorption",    0.0,                      true);
 
   surfProp->SetPhononElectrode(new G4CMPPhononElectrode);
