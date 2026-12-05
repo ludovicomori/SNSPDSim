@@ -1,6 +1,7 @@
 # Full transitive pin set for the tmodtdgl env (pip, Python 3.12).
 # = the pip freeze of the working ~/micromamba/envs/tmodtdgl on uaf-4 (2026-12-03), minus the
-#   interactive-only packages (ipython & deps), plus pandas (absent there) and its deps.
+#   nothing, plus pandas (absent there) and its deps. IPython and its deps ARE needed: the repo's pyTDGL
+#   imports IPython at import time (tdgl/about.py, tdgl/device/device.py); added 2026-12-04.
 # Used as 'pip install -c' next to Tmod_pyTDGL/requirements.txt, so the direct pins stay in one place.
 cloudpickle==3.1.1
 contourpy==1.4.0
@@ -40,3 +41,19 @@ tzdata==2026.6
 wadler_lindig==0.1.8
 packaging==26.3
 pandas==3.0.3
+ipython==9.18.1
+traitlets==5.16.1
+jedi==0.20.1
+parso==0.8.7
+prompt_toolkit==3.0.53
+wcwidth==0.9.4
+decorator==5.3.2
+matplotlib-inline==0.2.2
+stack-data==0.6.3
+executing==2.3.0
+asttokens==3.0.2
+pure_eval==0.2.4
+pexpect==4.9.0
+ptyprocess==0.7.0
+ipython_pygments_lexers==1.2.0
+psutil==7.2.2

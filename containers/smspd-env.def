@@ -201,7 +201,7 @@ EOF
     /opt/conda/envs/tmodtdgl/bin/python -m pip install --no-cache-dir --only-binary=:all: \
         -c /opt/envs/tmodtdgl-constraints.txt \
         jax jaxlib klujax numpy scipy matplotlib h5py meshpy shapely pint numba tqdm cloudpickle joblib pytest \
-        pyarrow pandas
+        pyarrow pandas ipython
     /opt/conda/envs/tmodtdgl/bin/python -m pip check
     # The modified pyTDGL must come from the repo's ./tdgl, never from site-packages.
     # (`! cmd` would not trip `set -e`, hence the explicit if.)
@@ -236,7 +236,7 @@ EOF
     geant4-config --has-feature multithreading | grep -q no
     test -f /opt/G4CMP-V10-07-01/lib/libG4cmp.so
     test "$(cat $G4CMPINSTALL/.g4cmp-version)" = g4cmp-V10-07-01
-    /opt/conda/envs/tmodtdgl/bin/python -c "import jax, klujax, numpy, scipy, h5py, meshpy, shapely, pint, numba, pyarrow, pandas; assert jax.__version__ == '0.11.2', jax.__version__"
+    /opt/conda/envs/tmodtdgl/bin/python -c "import jax, klujax, numpy, scipy, h5py, meshpy, shapely, pint, numba, pyarrow, pandas, IPython; assert jax.__version__ == '0.11.2', jax.__version__"
     /opt/conda/envs/analysis/bin/python -c "import uproot, awkward, pandas, pyarrow, matplotlib, numpy, scipy, mplhep, nbconvert; assert uproot.__version__ == '5.7.4'"
     /opt/conda/envs/analysis/bin/jupyter nbconvert --version
     echo "smspd-env: all checks passed"
