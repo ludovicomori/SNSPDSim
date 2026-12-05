@@ -104,7 +104,10 @@ From: {{ ENV_SIF }}
     echo "{{ RISQ_COMMIT }}" > /opt/RISQTutorial/.git-commit
     echo "{{ TDGL_COMMIT }}" > /opt/Tmod_pyTDGL/.git-commit
 
-%test -c /bin/bash
+%test
+    # Apptainer's build-time test runner does not accept '%test -c /bin/bash' (it fails with
+    # "/bin/sh: 0: Illegal option -"), so the checks run in bash through a heredoc.
+    /bin/bash -e <<'SMSPD_TEST'
     set -e
     . /etc/profile.d/geant4_g4cmp.sh
     test -x /opt/RISQTutorial/build/RISQTutorial
@@ -131,6 +134,7 @@ EOF
     grep -q smoke-ok smoke.log
     cd / && rm -rf "$d"
     echo "smspd-campaign: all checks passed"
+SMSPD_TEST
 
 %help
     SMSPD campaign image: smspd-env + RISQTutorial and Tmod_pyTDGL at one tag (see /opt/PROVENANCE and

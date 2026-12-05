@@ -240,7 +240,10 @@ EOF
     # (otherwise git refuses "dubious ownership" and run_window.py records an empty revision).
     git config --system --add safe.directory '*'
 
-%test -c /bin/bash
+%test
+    # Apptainer's build-time test runner does not accept '%test -c /bin/bash' (it fails with
+    # "/bin/sh: 0: Illegal option -"), so the checks run in bash through a heredoc.
+    /bin/bash -e <<'SMSPD_TEST'
     set -e
     . /etc/profile.d/geant4_g4cmp.sh
     test "$(geant4-config --version)" = 11.4.3
@@ -251,6 +254,7 @@ EOF
     /opt/conda/envs/analysis/bin/python -c "import uproot, awkward, pandas, pyarrow, matplotlib, numpy, scipy, mplhep, nbconvert; assert uproot.__version__ == '5.7.4'"
     /opt/conda/envs/analysis/bin/jupyter nbconvert --version
     echo "smspd-env v2: all checks passed"
+SMSPD_TEST
 
 %help
     SMSPD environment image v2: Geant4 11.4.3 + G4CMP g4cmp-V10-07-01 + Python envs. No project code.
