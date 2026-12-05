@@ -1,0 +1,93 @@
+# Amorphous (fused) SiO2 for G4CMP >= V10-04-01 (built and run in the smspd-env-v2 image,
+# G4CMP g4cmp-V10-07-01). Selected by scripts/run_sim.sh in env-v2 mode via
+# G4LATTICEDATA=/work/CrystalMaps-g4cmp107. The old image (V10-03-00) keeps using
+# ../CrystalMaps/, whose oxide config carries the charge block that version needs.
+#
+# THIS FILE = ../CrystalMaps/SiO2_amorph/config.txt WITHOUT the charge block
+# (bandgap, pairEnergy, fanoFactor, epsilon, l0_e, l0_h, hmass, emass, valleyDir,
+# ivEnergy) and without the comment paragraph about the V10-03-00 std::bad_alloc.
+# Every phonon/elastic line is identical; run_sim.sh warns if the two drift apart.
+# Remove the whole set, never part of it: hmass/emass without l0 is Fatal Lattice010
+# (G4LatticeLogical.cc:1132-1168, docs/guide_4p7nm_and_g4cmp_upgrade.md B5).
+#
+# Once the old image is retired, apply this to ../CrystalMaps/ (guide B5) and delete
+# this tree. Si/ here is a symlink to ../CrystalMaps/Si (Si needs no change).
+#
+# --- original header of ../CrystalMaps/SiO2_amorph/config.txt follows ---
+# Amorphous (fused) SiO2 — the oxide the simulation actually uses
+#
+# This is the thermal oxide of the SMSPD stack: a glass, not a crystal. The
+# name of THIS DIRECTORY is the lattice name G4CMP looks up, and
+# DetectorConstruction.cc asks for "SiO2_amorph", so the directory name, the
+# file contents and the physics finally agree. (Until 2026-09-11 the working
+# config lived in CrystalMapsVariants/silica/SiO2_alpha/ and was deliberately
+# misnamed "alpha" so it would shadow the container's alpha-quartz entry
+# without a code change. That hack is gone.)
+#
+# WHAT WAS WRONG WITH THE PREVIOUS VERSION OF THIS FILE
+# -----------------------------------------------------
+# It declared vsound/vtrans but NO stiffness tensor. G4CMP never reads
+# vsound/vtrans for phonon propagation: group velocity comes only from the
+# Christoffel solve, which needs C_ijkl and the density. With no stiffness,
+# G4LatticeLogical::fHasElasticity stays false, FillMaps() early-returns, and
+# every phonon gets group velocity (0,0,0) — silently, with zero hits and a
+# runaway multi-GB step file. The stiffness block below is the fix.
+#
+# DERIVATION OF THE STIFFNESS VALUES
+# ----------------------------------
+# G4CMP takes density from the Geant4 material, not from this file — there is
+# no density keyword in the parser (G4LatticeManager.cc:128 does
+# newLat->SetDensity(Mat->GetDensity())). The volume uses G4_SILICON_DIOXIDE,
+# whose NIST density is 2.32 g/cm3 (G4NistMaterialBuilder.cc:1658). So the
+# tensor below is chosen to reproduce the fused-silica sound speeds AT THAT
+# DENSITY, isolating the elastic-tensor variable from the density variable:
+#
+#   rho = 2320 kg/m3
+#   C11 = rho * vL^2 = 2320 * 5970^2 = 82.687 GPa
+#   C44 = rho * vT^2 = 2320 * 3760^2 = 32.799 GPa
+#   C12 = C11 - 2*C44                = 17.089 GPa
+#
+# Only C11 and C12 are declared: for the "amorphous" group G4CMP recomputes
+# C44 = 0.5*(C11 - C12) itself (G4CMPCrystalGroup.cc:84), and the dump routine
+# for this group prints exactly those two constants (G4LatticeLogical.cc:1074).
+#
+# NOTE: 0.5*(C11 - C12) = C44 is NOT a validation of these numbers. It is an
+# identity — 0.5*(2*C44) = C44 — that holds for any vL, vT pair. The real check
+# is the implied moduli: K = 38.95 GPa, E = 76.83 GPa, Poisson nu = 0.1713.
+# Poisson's ratio is density-independent and matches the literature ~0.17 for
+# fused silica, which confirms the 5970/3760 pair is genuinely silica (quartz
+# is 5780/3340). See docs/sio2-modelling-decisions.md §5.
+#
+# NOTE: real fused silica is 2.20 g/cm3, not 2.32. Using the true density
+# would instead give C11 = 78.41, C12 = 16.20 GPa (and K = 36.94, E = 72.86,
+# both bang on the literature values). That is a separate change (it needs a
+# custom G4Material) and is deliberately NOT made here — see docs/TODO.md A7.
+#
+# CAVEAT (docs §6): isotropy is exact for a glass by symmetry, but G4CMP's
+# Christoffel solve assumes propagating plane waves, and in v-SiO2 the
+# Ioffe-Regel crossover near 1 THz means modes above it are diffusons with no
+# group velocity. The Debye 4.2 THz below puts most primaries above that.
+#
+# Everything below the stiffness block is the stock SiO2_amorph config
+# (Caitlyn Stone-Whitehead, Colorado School of Mines), unchanged.
+
+# Crystal parameters
+amorphous
+stiffness 1 1 82.687 GPa
+stiffness 1 2 17.089 GPa
+# Phonon parameters
+# S. Tamura, Phys. Rev. B 31, 2574 (1985)
+dyn 54.18 -13.14 16.10 31.20 GPa
+scat 4.65e-42 s3
+decay 7.99e-55 s4
+decayTT 0.54
+# Phonon Mode DOS approximated as equivalent to Alpha-Quartz SiO2
+LDOS 0.10001
+STDOS 0.53333
+FTDOS 0.36666
+Debye 4.2 THz
+vsound 5970 m/s    # Longitudinal sound speed
+vtrans 3760 m/s    # Transverse sound speed
+# No charge parameters: G4CMP >= V10-04-01 creates no e/h pairs here (G4CMP-601/654);
+# oxide deposits become local phonons. Requires a V10-04-01+ build (the env-v2 image).
+# See docs/reports/2026-11-29_g4cmp_oxide_charges_community.md.

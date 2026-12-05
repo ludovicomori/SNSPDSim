@@ -50,6 +50,22 @@
 #   RISQ_BUILD_DIR     build directory holding the binary, relative to the repo
 #                      (default: build). Lets a changed geometry run from its own
 #                      build while another run still uses build/.
+#                      Default build-env-v2 with the env-v2 image (below).
+#   CONTAINER          image the simulation runs in (default: ../SMSPDs/RISQTutorial.sif,
+#                      the old image: Geant4 11.2.2 + G4CMP V10-03-00). Any other image
+#                      whose name contains "smspd-env-v2" selects the env-v2 mode
+#                      (Geant4 11.4.3 + G4CMP V10-07-01, containers/smspd-env-v2.def):
+#                        - default RISQ_BUILD_DIR=build-env-v2 (scripts/build_env_v2.sh);
+#                        - lattice tree CrystalMaps-g4cmp107/ (oxide WITHOUT charge keys),
+#                          passed to G4CMP as a /work/... path inside the bound repo;
+#                        - parquet/plots step run with the image's analysis python;
+#                        - provenance also records the image .sha256 and `ldd | grep g4cmp`.
+#   RISQ_IMAGE_KIND    old | env-v2: override the detection from the image name (use it
+#                      when the image is a sandbox directory or has another name).
+#   RISQ_ALLOW_OXIDE_CHARGE_KEYS=1  env-v2 only: accept an oxide lattice that still has
+#                      charge keys (the guide's B6 arm N1). Recorded in provenance.
+#   APPTAINER          apptainer executable (default: apptainer).
+#   RISQ_APPTAINER_ARGS  extra words for every `apptainer exec`, e.g. "--no-home".
 #
 # Examples:
 #   scripts/run_sim.sh throwProton_collect_pai.mac --plots --tag nominal
@@ -62,7 +78,32 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_DIR="$(dirname "$REPO_DIR")"
 CONTAINER="${CONTAINER:-$PROJECT_DIR/SMSPDs/RISQTutorial.sif}"
-NANOW_PY="${NANOW_PY:-$HOME/micromamba/envs/nanow/bin/python}"
+NANOW_PY="${NANOW_PY:-${HOME:-}/micromamba/envs/nanow/bin/python}"
+APPTAINER="${APPTAINER:-apptainer}"
+# Word-split on purpose: "--no-home -B /cvmfs" becomes three words.
+# shellcheck disable=SC2206
+APPT_ARGS=(${RISQ_APPTAINER_ARGS:-})
+
+# Which image family. Builds made in one must run in the same one (def %help), and the
+# two need different lattice trees (see the preflight), so everything below keys on it.
+if [[ -z "${RISQ_IMAGE_KIND:-}" ]]; then
+  case "$(basename "$CONTAINER")" in
+    *smspd-env-v2*) RISQ_IMAGE_KIND=env-v2 ;;
+    *)              RISQ_IMAGE_KIND=old ;;
+  esac
+fi
+case "$RISQ_IMAGE_KIND" in
+  old|env-v2) ;;
+  *) echo "run_sim.sh: RISQ_IMAGE_KIND must be 'old' or 'env-v2' (got '$RISQ_IMAGE_KIND')" >&2; exit 2 ;;
+esac
+# Lattice tree the nominal block selects. The env-v2 tree differs only in the oxide:
+# no charge keys, because G4CMP >= V10-04-01 makes no e/h pairs in a lattice without
+# bandgap/pairEnergy (G4CMP-601/654; guide Part B5), which is the intended physics.
+if [[ "$RISQ_IMAGE_KIND" == env-v2 ]]; then
+  DEFAULT_LATTICEDATA="$REPO_DIR/CrystalMaps-g4cmp107"
+else
+  DEFAULT_LATTICEDATA="$REPO_DIR/CrystalMaps"
+fi
 
 # ── Arguments ────────────────────────────────────────────────────────────────
 # DO_GIF defaults OFF as of 2026-09-08. make_animation.py loads the WHOLE ntuple
@@ -82,7 +123,7 @@ while [[ $# -gt 0 ]]; do
     --plots)  DO_PLOTS=1; shift ;;
     --gif)    DO_PLOTS=1; DO_GIF=1; shift ;;
     --no-gif) DO_GIF=0; shift ;;
-    -h|--help) sed -n '2,52p' "$0"; exit 0 ;;
+    -h|--help) awk 'NR > 1 && /^set -euo/ {exit} NR > 1' "$0"; exit 0 ;;
     -*) echo "run_sim.sh: unknown option '$1'" >&2; exit 2 ;;
     *)  if [[ -n "$MACRO" ]]; then echo "run_sim.sh: unexpected argument '$1'" >&2; exit 2; fi
         MACRO="$1"; shift ;;
@@ -106,12 +147,29 @@ fi
 [[ -f "$MACRO" ]] || { echo "run_sim.sh: macro not found: $MACRO" >&2; exit 1; }
 MACRO="$(cd "$(dirname "$MACRO")" && pwd)/$(basename "$MACRO")"
 
-[[ -f "$CONTAINER" ]] || { echo "run_sim.sh: container not found: $CONTAINER" >&2; exit 1; }
-BUILD_DIR="${RISQ_BUILD_DIR:-build}"
+if [[ "$RISQ_IMAGE_KIND" == old ]]; then
+  [[ -f "$CONTAINER" ]] || { echo "run_sim.sh: container not found: $CONTAINER" >&2; exit 1; }
+  BUILD_DIR="${RISQ_BUILD_DIR:-build}"
+else
+  # -e, not -f: the env-v2 image may also be a sandbox directory (e.g. unpacked on CVMFS).
+  [[ -e "$CONTAINER" ]] || { echo "run_sim.sh: container not found: $CONTAINER" >&2; exit 1; }
+  BUILD_DIR="${RISQ_BUILD_DIR:-build-env-v2}"
+fi
 [[ "$BUILD_DIR" != /* && "$BUILD_DIR" != *..* ]] || {
   echo "run_sim.sh: RISQ_BUILD_DIR must be a path inside the repo, e.g. build-merged" >&2; exit 2; }
 [[ -x "$REPO_DIR/$BUILD_DIR/RISQTutorial" ]] || {
   echo "run_sim.sh: $BUILD_DIR/RISQTutorial not found — build it first" >&2; exit 1; }
+# A binary only runs in the image it was built in (different G4CMP, Geant4, compiler).
+# The CMakeCache names the G4CMP it was configured against; refuse a mismatch.
+_cache="$REPO_DIR/$BUILD_DIR/CMakeCache.txt"
+if [[ "$RISQ_IMAGE_KIND" == env-v2 ]]; then
+  grep -q '/opt/G4CMP-V10-07-01' "$_cache" 2>/dev/null || {
+    echo "run_sim.sh: $BUILD_DIR was not configured against /opt/G4CMP-V10-07-01 (the env-v2 image)." >&2
+    echo "  Build it with scripts/build_env_v2.sh, or set RISQ_BUILD_DIR to such a build." >&2; exit 1; }
+elif grep -q '/opt/G4CMP-V10-07-01' "$_cache" 2>/dev/null; then
+  echo "run_sim.sh: $BUILD_DIR was built in the env-v2 image; it cannot run in $CONTAINER." >&2
+  echo "  Set CONTAINER to the env-v2 image, or use an old-image build (e.g. build-4p7)." >&2; exit 1
+fi
 
 # ── The nominal configuration ────────────────────────────────────────────────
 # These six knobs ARE the current nominal (README, "The current nominal run").
@@ -129,7 +187,7 @@ BUILD_DIR="${RISQ_BUILD_DIR:-build}"
 # configuration and should run at bare G4CMP defaults.
 if [[ "${RISQ_NOMINAL:-1}" != "0" ]]; then
   : "${RISQ_SIO2_LATTICE:=1}"
-  : "${G4LATTICEDATA:=$REPO_DIR/CrystalMaps}"
+  : "${G4LATTICEDATA:=$DEFAULT_LATTICEDATA}"
   : "${RISQ_MAX_TRACK_TIME_NS:=4000}"
   : "${G4CMP_PHON_BOUNCES:=500}"
   : "${RISQ_PAI:=pai_photon}"
@@ -150,6 +208,26 @@ if [[ "${RISQ_NOMINAL:-1}" != "0" ]]; then
   if [[ -z "$NEVENTS" ]]; then NEVENTS=1; fi
 fi
 
+# ── env-v2: where the lattice tree is, on the host and inside the image ──────
+# The old image relies on $HOME being bound by default, so a host path under the repo
+# also resolves inside it. The env-v2 image must not depend on that (another site may
+# keep the repo outside $HOME, or run with --no-home), so the tree is handed to G4CMP
+# as a path under /work, the bound repo. LAT_HOST is the same tree seen from the host,
+# for the preflight and the provenance. A tree outside the repo is bound at its own path.
+LAT_HOST="${G4LATTICEDATA:-}"
+EXTRA_BINDS=()
+if [[ "$RISQ_IMAGE_KIND" == env-v2 && -n "${G4LATTICEDATA:-}" ]]; then
+  case "$G4LATTICEDATA" in
+    /work/*)         LAT_HOST="$REPO_DIR/${G4LATTICEDATA#/work/}" ;;
+    "$REPO_DIR"/*)   LAT_HOST="$G4LATTICEDATA"; G4LATTICEDATA="/work/${G4LATTICEDATA#"$REPO_DIR"/}" ;;
+    "$REPO_DIR")     LAT_HOST="$G4LATTICEDATA"; G4LATTICEDATA=/work ;;
+    /*)              LAT_HOST="$G4LATTICEDATA"; EXTRA_BINDS=(-B "$G4LATTICEDATA") ;;
+    *) echo "run_sim.sh: G4LATTICEDATA must be an absolute path (got '$G4LATTICEDATA')" >&2; exit 2 ;;
+  esac
+  [[ -d "$LAT_HOST" ]] || { echo "run_sim.sh: lattice tree not found: $LAT_HOST" >&2; exit 1; }
+  export G4LATTICEDATA
+fi
+
 # Preflight: charge production with an oxide lattice used to die inside G4CMP
 # with std::bad_alloc. FIXED 2026-09-17 -- the cause was that
 # CrystalMaps/SiO2_amorph/config.txt declared no bandgap/pairEnergy, so G4CMP
@@ -160,7 +238,11 @@ fi
 #
 # NB the old test was `grep 'produceCharges[[:space:]]\+0'`, which also matched
 # "0.0001" and so never caught fractional values anyway.
-if [[ "${RISQ_SIO2_LATTICE:-0}" != "0" ]] \
+#
+# This check is for the OLD image only (G4CMP V10-03-00, which crashes without
+# those keys). The env-v2 image (G4CMP V10-07-01) has the opposite requirement,
+# checked in the block after this one.
+if [[ "$RISQ_IMAGE_KIND" == old ]] && [[ "${RISQ_SIO2_LATTICE:-0}" != "0" ]] \
    && ! grep -q 'produceCharges[[:space:]]\+0[[:space:]]*$' "$MACRO"; then
   # Three independent requirements, each with its own failure mode:
   #   bandgap + pairEnergy  missing -> divide by zero -> std::bad_alloc
@@ -188,6 +270,57 @@ if [[ "${RISQ_SIO2_LATTICE:-0}" != "0" ]] \
     echo "  missing ivEnergy -> the job dies with SIGSEGV (exit 139), no error text." >&2
     echo "  Fix: declare them, set produceCharges 0, or RISQ_SIO2_LATTICE=0." >&2
     exit 2
+  fi
+fi
+
+# env-v2 preflight: the oxide lattice must declare NO charge keys. G4CMP >= V10-04-01
+# guards a lattice without bandgap/pairEnergy (G4CMP-601/633/636): it makes no e/h
+# pairs there and the deposit becomes local phonons, which is the intended physics for
+# a glass at 1 K (docs/reports/2026-11-29_g4cmp_oxide_charges_community.md). The keys in
+# CrystalMaps/SiO2_amorph/config.txt were placeholders that only kept V10-03-00 alive;
+# with V10-07-01 they would create carriers in the oxide with hacked masses and l0.
+# A partial set is worse: hmass/emass without l0 is Fatal Lattice010 (guide B5).
+# Applies whatever produceCharges says: with charges off the keys are inert, but a
+# production config should not depend on that. RISQ_ALLOW_OXIDE_CHARGE_KEYS=1 accepts
+# them anyway (the guide's regression arm N1: new G4CMP, old oxide config).
+OX_CHARGE_KEYS="bandgap pairEnergy fanoFactor epsilon l0_e l0_h hmass emass valleyDir ivEnergy"
+if [[ "$RISQ_IMAGE_KIND" == env-v2 && "${RISQ_SIO2_LATTICE:-0}" != "0" ]]; then
+  if [[ -z "$LAT_HOST" ]]; then
+    echo "run_sim.sh: G4LATTICEDATA unset: the oxide lattice comes from the image's upstream tree;" \
+         "no charge-key check possible." >&2
+  else
+    _ox="$LAT_HOST/SiO2_amorph/config.txt"
+    [[ -f "$_ox" ]] || { echo "run_sim.sh: oxide lattice config not found: $_ox" >&2; exit 1; }
+    _have=""
+    for _k in $OX_CHARGE_KEYS; do
+      grep -q "^[[:space:]]*${_k}[[:space:]]" "$_ox" && _have="$_have $_k"
+    done
+    # The g4cmp107 tree must stay the live oxide config minus the charge keys. It is a
+    # copy (not generated), so warn if the phonon/elastic lines have drifted apart.
+    _live="$REPO_DIR/CrystalMaps/SiO2_amorph/config.txt"
+    if [[ -z "$_have" && "$_ox" == "$REPO_DIR/CrystalMaps-g4cmp107/SiO2_amorph/config.txt" && -f "$_live" ]]; then
+      _keys_re="^($(echo $OX_CHARGE_KEYS | tr ' ' '|'))\$"
+      _strip() { sed -e 's/#.*//' -e 's/[[:space:]]\+/ /g' -e 's/^ //' -e 's/ $//' "$1" | grep -v '^$' \
+                   | awk -v re="$_keys_re" '{ if ($1 !~ re) print }'; }
+      if ! diff -q <(_strip "$_live") <(_strip "$_ox") >/dev/null; then
+        echo "run_sim.sh: WARNING — CrystalMaps-g4cmp107/SiO2_amorph differs from CrystalMaps/SiO2_amorph" \
+             "in more than the charge keys; re-sync it (diff the two files)." >&2
+      fi
+    fi
+    if [[ -z "$_have" ]]; then
+      echo "run_sim.sh: env-v2 image; oxide lattice $(basename "$(dirname "$(dirname "$_ox")")")/SiO2_amorph" \
+           "declares no charge keys: oxide deposits become local phonons (G4CMP >= V10-04-01)."
+    elif [[ "${RISQ_ALLOW_OXIDE_CHARGE_KEYS:-0}" == "1" ]]; then
+      echo "run_sim.sh: WARNING — oxide lattice declares charge keys:$_have;" \
+           "accepted because RISQ_ALLOW_OXIDE_CHARGE_KEYS=1." >&2
+    else
+      echo "run_sim.sh: REFUSING — env-v2 image (G4CMP V10-07-01) with an oxide lattice that declares" >&2
+      echo "  charge keys:$_have" >&2
+      echo "    $_ox" >&2
+      echo "  Those were placeholders for G4CMP V10-03-00 only. Use the CrystalMaps-g4cmp107 tree" >&2
+      echo "  (the default in this mode), or RISQ_ALLOW_OXIDE_CHARGE_KEYS=1 for a deliberate comparison." >&2
+      exit 2
+    fi
   fi
 fi
 
@@ -302,6 +435,22 @@ export G4CMP_MAKE_PHONONS="${G4CMP_MAKE_PHONONS:-1e-4}"
 # plot of birth and death points and passing it off as a density.
 export RISQ_NTUPLE_MODE="${RISQ_NTUPLE_MODE:-reduced}"
 
+# ── env-v2: image identity and the G4CMP the binary actually loads ───────────
+# One exec, before the run: it also proves the image is the env-v2 one (/opt/G4CMP-V10-07-01).
+if [[ "$RISQ_IMAGE_KIND" == env-v2 ]]; then
+  IMG_SHA="$(cat "$CONTAINER.sha256" 2>/dev/null || echo "<no $CONTAINER.sha256>")"
+  IMG_LDD="$("$APPTAINER" exec ${APPT_ARGS[@]+"${APPT_ARGS[@]}"} -B "$REPO_DIR:/work" "$CONTAINER" bash -c "
+    source /etc/profile.d/geant4_g4cmp.sh 2>/dev/null
+    test -d /opt/G4CMP-V10-07-01 || { echo 'NO /opt/G4CMP-V10-07-01 IN IMAGE'; exit 3; }
+    ldd '/work/$BUILD_DIR/RISQTutorial' | grep -i g4cmp" 2>&1)" || {
+    echo "run_sim.sh: env-v2 image check failed for $CONTAINER:" >&2
+    echo "$IMG_LDD" | sed 's/^/  /' >&2; exit 1; }
+  if grep -qi 'not found' <<<"$IMG_LDD" || ! grep -q '/opt/G4CMP-V10-07-01/lib/libG4cmp' <<<"$IMG_LDD"; then
+    echo "run_sim.sh: $BUILD_DIR/RISQTutorial does not load /opt/G4CMP-V10-07-01/lib/libG4cmp.so:" >&2
+    echo "$IMG_LDD" | sed 's/^/  /' >&2; exit 1
+  fi
+fi
+
 # ── Provenance: enough to reproduce or explain this run later ────────────────
 {
   echo "run          : $RUN_NAME"
@@ -310,6 +459,14 @@ export RISQ_NTUPLE_MODE="${RISQ_NTUPLE_MODE:-reduced}"
   echo "user         : $(whoami)"
   echo "macro        : $MACRO"
   echo "container    : $CONTAINER"
+  if [[ "$RISQ_IMAGE_KIND" == env-v2 ]]; then
+    echo "image kind   : env-v2 (Geant4 11.4.3 + G4CMP g4cmp-V10-07-01)"
+    echo "image sha256 : $IMG_SHA"
+    echo "$IMG_LDD" | sed 's/^/ldd g4cmp    : /'
+    echo "G4LATTICEDATA (host) : $LAT_HOST"
+    echo "RISQ_ALLOW_OXIDE_CHARGE_KEYS : ${RISQ_ALLOW_OXIDE_CHARGE_KEYS:-<unset, 0>}"
+    echo "analysis python : $CONTAINER:/opt/conda/envs/analysis/bin/python"
+  fi
   # Geometry/physics env overrides read by DetectorConstruction. Recorded here
   # because they change the simulated device without changing a tracked file.
   echo "RISQ_SIO2_LATTICE : ${RISQ_SIO2_LATTICE:-<unset, oxide lattice OFF>}"
@@ -370,7 +527,8 @@ echo "run_sim.sh: running $MACRO_NAME -> $DISPLAY_DIR"
 
 # ── Run, from inside the run directory so the .root lands there ──────────────
 set +e
-apptainer exec -B "$REPO_DIR:/work" -B "$OUT_ROOT:/out" "$CONTAINER" bash -lc "
+"$APPTAINER" exec ${APPT_ARGS[@]+"${APPT_ARGS[@]}"} -B "$REPO_DIR:/work" -B "$OUT_ROOT:/out" \
+    ${EXTRA_BINDS[@]+"${EXTRA_BINDS[@]}"} "$CONTAINER" bash -lc "
   source /etc/profile.d/geant4_g4cmp.sh 2>/dev/null
   ${RISQ_SIO2_LATTICE:+export RISQ_SIO2_LATTICE='$RISQ_SIO2_LATTICE'}
   ${RISQ_NUM_STRIPS:+export RISQ_NUM_STRIPS='$RISQ_NUM_STRIPS'}
@@ -409,9 +567,23 @@ else
   echo "run_sim.sh: WARNING — no phonon_steps.root produced; see config/run.log" >&2
 fi
 
+# ── Analysis python ─────────────────────────────────────────────────────────
+# Old image: the host nanow env, as always. env-v2: the image's own analysis env (uproot,
+# pandas, pyarrow, matplotlib, mplhep), with the repo and the output root bound at their
+# host paths, so every path below (and any path a script records) is the same inside.
+ana_py() {
+  if [[ "$RISQ_IMAGE_KIND" == old ]]; then
+    "$NANOW_PY" "$@"
+  else
+    env -u PYTHONPATH -u PYTHONHOME "$APPTAINER" exec ${APPT_ARGS[@]+"${APPT_ARGS[@]}"} -B "$REPO_DIR" -B "$OUT_ROOT" --pwd "$PWD" \
+        "$CONTAINER" /opt/conda/envs/analysis/bin/python "$@"
+  fi
+}
+if [[ "$RISQ_IMAGE_KIND" == old ]]; then ANA_OK=0; [[ -x "$NANOW_PY" ]] && ANA_OK=1; else ANA_OK=1; fi
+
 # ── Plots ────────────────────────────────────────────────────────────────────
 if [[ $DO_PLOTS -eq 1 ]]; then
-  if [[ ! -x "$NANOW_PY" ]]; then
+  if [[ $ANA_OK -ne 1 ]]; then
     echo "run_sim.sh: WARNING — nanow python not found at $NANOW_PY, skipping plots" >&2
   else
     echo "run_sim.sh: rendering plots..."
@@ -427,22 +599,22 @@ if [[ $DO_PLOTS -eq 1 ]]; then
       # full ntuple. In reduced mode the file holds birth and death rows only,
       # which would render as a plausible-looking but wrong "density".
       if [[ "$RISQ_NTUPLE_MODE" == "full" ]]; then
-        "$NANOW_PY" "$REPO_DIR/AnalysisTools/phonon_radial_density_root.py" \
+        ana_py "$REPO_DIR/AnalysisTools/phonon_radial_density_root.py" \
             --input "$ROOT_FILE" --output phonon_density
       else
         echo "run_sim.sh: skipping phonon_density_* (needs RISQ_NTUPLE_MODE=full)"
       fi
-      # "$NANOW_PY" "$REPO_DIR/AnalysisTools/plot_geometry.py" \
+      # ana_py "$REPO_DIR/AnalysisTools/plot_geometry.py" \
       #     --run "$RUN_DIR" --out geometry.png
       # Arrival-time / collection-efficiency summary. Only meaningful when the
       # run actually collected phonons; it says so and exits otherwise.
-      "$NANOW_PY" "$REPO_DIR/AnalysisTools/phonon_arrival_time.py" \
+      ana_py "$REPO_DIR/AnalysisTools/phonon_arrival_time.py" \
           --run "$RUN_DIR" --output phonon \
           | tee "$RUN_DIR/config/efficiency.txt" || true
       # Unbinned phonon injection list for the kinetic (Vodolazov) model.
       if [[ -f "$RUN_DIR/RISQTutorial_hits.txt" && \
             $(wc -l < "$RUN_DIR/RISQTutorial_hits.txt") -gt 1 ]]; then
-        "$NANOW_PY" "$REPO_DIR/AnalysisTools/wire_field.py" \
+        ana_py "$REPO_DIR/AnalysisTools/wire_field.py" \
             --write-injections "$RUN_DIR" || true
       fi
       # triple view: the plain XZ panel draws the 280 nm oxide 35x too thick,
@@ -451,7 +623,7 @@ if [[ $DO_PLOTS -eq 1 ]]; then
         echo "run_sim.sh: skipping phonons.gif — needs RISQ_NTUPLE_MODE=full" >&2
       elif [[ "$DO_GIF" == "1" ]]; then
         echo "run_sim.sh: rendering animation (slow — loads the whole ntuple)..."
-        "$NANOW_PY" "$REPO_DIR/AnalysisTools/make_animation.py" "$ROOT_FILE" \
+        ana_py "$REPO_DIR/AnalysisTools/make_animation.py" "$ROOT_FILE" \
             --event "$EVENT" --view triple --out phonons.gif --no-desktop
       else
         echo "run_sim.sh: skipping phonons.gif (pass --gif to render it)"
@@ -467,7 +639,7 @@ fi
 if [[ "${RISQ_KEEP_ONLY_INJECTIONS:-0}" == "1" ]]; then
   if [[ ! -f "$RUN_DIR/injections.parquet" && -f "$RUN_DIR/RISQTutorial_hits.txt" && \
         $(wc -l < "$RUN_DIR/RISQTutorial_hits.txt") -gt 1 ]]; then
-    "$NANOW_PY" "$REPO_DIR/AnalysisTools/wire_field.py" --write-injections "$RUN_DIR" \
+    ana_py "$REPO_DIR/AnalysisTools/wire_field.py" --write-injections "$RUN_DIR" \
         >> "$RUN_DIR/config/run.log" 2>&1 || true
   fi
   if [[ -f "$RUN_DIR/injections.parquet" ]]; then
