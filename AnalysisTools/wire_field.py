@@ -442,7 +442,14 @@ def main():
     ap.add_argument("--max-time-ns", type=float)
     args = ap.parse_args()
     for arg in args.write_injections:
-        for run in resolve(arg):
+        # A run directory given explicitly is used as is: resolve() only returns runs that
+        # run_is_complete() accepts, which needs config/efficiency.txt, written only by
+        # run_sim.sh --plots. Without this, a run made without --plots was skipped silently.
+        p = Path(arg)
+        runs = [p] if (p / "config").is_dir() and (p / "RISQTutorial_hits.txt").is_file() else resolve(arg)
+        if not runs:
+            print(f"wire_field.py: WARNING: nothing to do for {arg!r} (no complete run found)", file=sys.stderr)
+        for run in runs:
             dest = Path(args.out) / f"{run.name}_injections.parquet" if args.out else None
             print(write_injections(run, dest, args.max_time_ns))
 

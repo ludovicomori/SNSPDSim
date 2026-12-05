@@ -345,8 +345,10 @@ def load_run(run):
 
 def load(tag_or_path, max_time_ns=None, max_runs=None):
     """Every collected phonon of a run or a whole scan."""
-    runs = resolve(tag_or_path)
-    print(runs[0])
+    # A run directory given explicitly is used as is (resolve() needs config/efficiency.txt,
+    # which only run_sim.sh --plots writes).
+    p = Path(tag_or_path)
+    runs = [p] if (p / "config").is_dir() and (p / "RISQTutorial_hits.txt").is_file() else resolve(tag_or_path)
     if max_runs: runs=runs[:max_runs]
     if not runs:
         raise ValueError(f"no complete runs behind {tag_or_path!r}")
